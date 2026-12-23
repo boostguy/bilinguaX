@@ -1,57 +1,57 @@
 SHELL := /bin/bash
-.DEFAULT_GOAL := help
+.DEFAULT_GOAL := build
 
-EXT_DIR  ?= ./dist
-KEY_FILE ?= ./keys/extension.pem
-BUILD_DIR ?= ./build
-NAME     ?= bilinguaX
+DIST     := dist
+OUT      := build
+KEY      := keys/extension.pem
+MANIFEST := web/manifest.json
+NAME     := bilinguaX
+CHROME   ?= $(if $(filter Darwin,$(shell uname -s)),/Applications/Google Chrome.app/Contents/MacOS/Google Chrome,google-chrome)
 
-CRX_OUT := $(BUILD_DIR)/$(NAME).crx
-ZIP_OUT := $(BUILD_DIR)/$(NAME).zip
-
-# Auto-detect Chrome binary on macOS or Linux
-ifeq ($(UNAME_S),)
-  UNAME_S := $(shell uname -s)
-endif
-ifeq ($(UNAME_S),Darwin)
-  CHROME ?= /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
-else
-  CHROME ?= google-chrome
-endif
-
-ABS_EXT_DIR := $(abspath $(EXT_DIR))
-ABS_KEY_DIR := $(abspath $(dir $(KEY_FILE)))
-ABS_KEY     := $(ABS_KEY_DIR)/$(notdir $(KEY_FILE))
-
-GENERATED_CRX := $(abspath $(EXT_DIR)/..)/$(notdir $(EXT_DIR)).crx
-GENERATED_PEM := $(abspath $(EXT_DIR)/..)/$(notdir $(EXT_DIR)).pem
-
-.PHONY: help check crx zip clean
+.PHONY: help build crx zip clean
 
 help: ## Show available targets
-	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-10s %s\n", $$1, $$2}'
+	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-8s %s\n", $$1, $$2}'
 
-check: ## Verify manifest.json and extension folder exist
-	@test -f "$(EXT_DIR)/manifest.json" || (echo "Missing $(EXT_DIR)/manifest.json" && exit 1)
-	@command -v "$(CHROME)" >/dev/null 2>&1 || test -x "$(CHROME)" || (echo "Chrome not found: $(CHROME)" && exit 1)
+build: ## Compile Dart 3 bundles into dist/ and bump manifest patch version
+	@set -euo pipefail; \
+	rm -rf "$(DIST)" && mkdir -p "$(DIST)/icons"; \
+	dart pub get; \
+	dart compile js -O2 -o "$(DIST)/background.dart.js" web/background.dart; \
+	dart compile js -O2 -o "$(DIST)/content_script.dart.js" web/content_script.dart; \
+	dart compile js -O2 -o "$(DIST)/popup.dart.js" web/popup.dart; \
+	cur=$$(sed -n 's/.*"version":[[:space:]]*"\([^"]*\)".*/\1/p' "$(MANIFEST)" | head -n 1); \
+	test -n "$$cur" || { echo "Error: Could not read version from $(MANIFEST)" >&2; exit 1; }; \
+	next=$$(echo "$$cur" | awk -F. -v OFS=. '{ if (NF == 0 || $$NF !~ /^[0-9]+$$/) exit 1; $$NF = $$NF + 1; print }'); \
+	test -n "$$next" || { echo "Error: Invalid manifest version \"$$cur\"" >&2; exit 1; }; \
+	tmp=$$(mktemp); \
+	sed "s/\"version\":[[:space:]]*\"$$cur\"/\"version\": \"$$next\"/" "$(MANIFEST)" > "$$tmp" && mv "$$tmp" "$(MANIFEST)"; \
+	cp "$(MANIFEST)" "$(DIST)/manifest.json"; \
+	cp web/popup.html web/popup.css web/content_styles.css "$(DIST)/"; \
+	for s in 16 48 128; do \
+		test -f "web/icons/icon$$s.png" || { echo "Error: Missing web/icons/icon$$s.png" >&2; exit 1; }; \
+		cp "web/icons/icon$$s.png" "$(DIST)/icons/icon$$s.png"; \
+	done; \
+	echo "Version bumped: $$cur -> $$next"; \
+	echo "BilinguaX v$$next built into ./$(DIST)"
 
-crx: check ## Pack extension folder into a signed .crx
-	@mkdir -p "$(BUILD_DIR)" "$(ABS_KEY_DIR)"
-	@if [ -f "$(KEY_FILE)" ]; then \
-		"$(CHROME)" --pack-extension="$(ABS_EXT_DIR)" --pack-extension-key="$(ABS_KEY)" --no-message-box; \
+crx: build ## Build and pack a signed .crx
+	@command -v "$(CHROME)" >/dev/null 2>&1 || test -x "$(CHROME)" || { echo "Chrome not found: $(CHROME)" >&2; exit 1; }
+	@mkdir -p "$(OUT)" "$$(dirname "$(KEY)")"
+	@if [ -f "$(KEY)" ]; then \
+		"$(CHROME)" --pack-extension="$(abspath $(DIST))" --pack-extension-key="$(abspath $(KEY))" --no-message-box; \
 	else \
-		"$(CHROME)" --pack-extension="$(ABS_EXT_DIR)" --no-message-box; \
-		mv -f "$(GENERATED_PEM)" "$(KEY_FILE)"; \
-		echo "Generated new key: $(KEY_FILE)"; \
+		"$(CHROME)" --pack-extension="$(abspath $(DIST))" --no-message-box; \
+		mv -f "$(abspath $(DIST)).pem" "$(KEY)"; \
+		echo "Generated new key: $(KEY)"; \
 	fi
-	@mv -f "$(GENERATED_CRX)" "$(CRX_OUT)"
-	@echo "Packed: $(CRX_OUT)"
+	@mv -f "$(abspath $(DIST)).crx" "$(OUT)/$(NAME).crx"
+	@echo "Packed: $(OUT)/$(NAME).crx"
 
-zip: check ## Build a Chrome Web Store upload .zip (manifest at root)
-	@mkdir -p "$(BUILD_DIR)"
-	@rm -f "$(ZIP_OUT)"
-	@(cd "$(EXT_DIR)" && zip -qr "$(abspath $(ZIP_OUT))" . -x "*.DS_Store" -x "__MACOSX/*")
-	@echo "Zipped: $(ZIP_OUT)"
+zip: build ## Build and package a Chrome Web Store .zip
+	@mkdir -p "$(OUT)" && rm -f "$(OUT)/$(NAME).zip"
+	@(cd "$(DIST)" && zip -qr "$(abspath $(OUT)/$(NAME).zip)" . -x "*.DS_Store" -x "__MACOSX/*")
+	@echo "Zipped: $(OUT)/$(NAME).zip"
 
-clean: ## Remove build artifacts (keeps signing key)
-	@rm -rf "$(BUILD_DIR)"
+clean: ## Remove dist/ and build/ (keeps signing key)
+	@rm -rf "$(DIST)" "$(OUT)"

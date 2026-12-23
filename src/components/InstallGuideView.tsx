@@ -59,13 +59,13 @@ export function InstallGuideView({
               <div className="min-w-0 flex-1">
                 <h3 className="text-sm font-semibold text-slate-900">Compile Dart 3 to MV3 bundles</h3>
                 <p className="mt-1 text-sm text-slate-600">
-                  With Dart SDK 3.4 or newer installed, unzip the package and run the build script. Each successful run automatically bumps the patch version in{' '}
+                  With Dart SDK 3.4 or newer installed, unzip the package and run <code className="font-mono text-xs text-slate-800">make</code>. Each successful build automatically bumps the patch version in{' '}
                   <code className="font-mono text-xs text-slate-800">web/manifest.json</code> by +1.
                 </p>
                 <pre className="mt-2.5 overflow-x-auto rounded-lg bg-slate-950 p-3.5 font-mono text-xs leading-relaxed text-slate-100">
 {`cd bilinguax-dart-extension
-chmod +x build.sh
-./build.sh`}
+make        # build dist/
+make zip    # build + package .zip`}
                 </pre>
               </div>
             </li>

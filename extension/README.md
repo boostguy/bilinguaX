@@ -21,8 +21,9 @@ Chrome Manifest V3 executes JavaScript (or WebAssembly) inside content scripts a
 2. Inside this folder, run:
 
    ```bash
-   chmod +x build.sh
-   ./build.sh
+   make        # build into dist/ (and bump version)
+   make zip    # build + package build/bilinguaX.zip
+   make crx    # build + pack signed build/bilinguaX.crx
    ```
 
 3. Open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and select the generated `dist/` folder.

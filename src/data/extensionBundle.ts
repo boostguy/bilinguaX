@@ -2,7 +2,7 @@ import JSZip from 'jszip';
 import type { BilinguaXConfig } from '../utils/bilinguaxEngine';
 
 import pubspecYaml from '../../extension/pubspec.yaml?raw';
-import buildSh from '../../extension/build.sh?raw';
+import makefileRaw from '../../extension/Makefile?raw';
 import readmeMd from '../../extension/README.md?raw';
 import manifestJson from '../../extension/web/manifest.json?raw';
 import contentStylesCss from '../../extension/web/content_styles.css?raw';
@@ -28,7 +28,7 @@ import icon128Url from '../../extension/web/icons/icon128.png?url';
 
 export interface ExtensionFileEntry {
   path: string;
-  language: 'dart' | 'json' | 'yaml' | 'html' | 'css' | 'sh' | 'md';
+  language: 'dart' | 'json' | 'yaml' | 'html' | 'css' | 'sh' | 'md' | 'makefile';
   content: string;
   description: string;
 }
@@ -186,10 +186,10 @@ export function getExtensionFiles(config?: BilinguaXConfig): ExtensionFileEntry[
       description: 'Dart 3 package manifest (http, web, lints)',
     },
     {
-      path: 'build.sh',
-      language: 'sh',
-      content: buildSh,
-      description: 'Compiles web/*.dart into dist/*.dart.js via dart compile js',
+      path: 'Makefile',
+      language: 'makefile',
+      content: makefileRaw,
+      description: 'Compiles web/*.dart into dist/, bumps manifest version, and packs .zip/.crx',
     },
     {
       path: 'README.md',
