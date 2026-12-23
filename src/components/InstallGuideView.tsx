@@ -106,7 +106,7 @@ chmod +x build.sh
             </div>
           </div>
           <p className="mt-3 text-xs leading-relaxed text-slate-500">
-            Translation requests run inside the Dart MV3 background service worker with an in-memory 400-entry cache and request deduplication. Bing batches up to 25 blocks natively per POST; Google combines up to 12 blocks with a safe delimiter and falls back per item only on mismatch.
+            Translation requests run inside the Dart MV3 background service worker with an in-memory 400-entry cache and request deduplication. Bing batches up to 40 blocks natively per POST; Google combines up to 30 blocks (switching to POST for long multi-paragraph posts) and falls back per item only on mismatch.
           </p>
         </section>
       </div>

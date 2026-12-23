@@ -277,6 +277,19 @@ export function splitBatchTranslation(joined: string, expectedCount: number): st
   return parts;
 }
 
+/**
+ * Splits a multi-paragraph post separated by blank lines into clean paragraphs.
+ * Mirrors Dart `DomFilter.splitParagraphs()`.
+ */
+export function splitParagraphs(rawText: string): string[] {
+  return rawText
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .split(/\n[ \t\u00a0]*\n+/)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+}
+
 export function summarizeDecisions(decisions: FilterDecision[]): {
   translated: number;
   skippedUi: number;

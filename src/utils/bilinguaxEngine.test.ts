@@ -8,6 +8,7 @@ import {
   evaluateNode,
   isPredominantlyCjk,
   splitBatchTranslation,
+  splitParagraphs,
   summarizeDecisions,
 } from './bilinguaxEngine';
 
@@ -180,6 +181,24 @@ test('splitBatchTranslation aligns matched segments and rejects mismatched count
   assert.deepEqual(splitBatchTranslation(joined, 3), ['第一段翻譯', '第二段翻譯', '第三段翻譯']);
   assert.equal(splitBatchTranslation('只有一段', 2), null);
   assert.equal(splitBatchTranslation(['甲', ''].join(BATCH_DELIMITER), 2), null);
+});
+
+test('splitParagraphs splits multi-paragraph posts cleanly and fits in 1 batch', () => {
+  const longPost = [
+    "Paragraph one introduces the main idea.",
+    "Paragraph two adds context and evidence.",
+    "Paragraph three has trailing spaces before break. ",
+    "Paragraph four concludes the thought.",
+  ].join('\n\n');
+  const paragraphs = splitParagraphs(longPost);
+  assert.equal(paragraphs.length, 4);
+  assert.equal(paragraphs[2], 'Paragraph three has trailing spaces before break.');
+
+  const crlfAndNbsp = "First para.\r\n\u00a0\r\nSecond para.\r\rThird para.";
+  assert.deepEqual(splitParagraphs(crlfAndNbsp), ['First para.', 'Second para.', 'Third para.']);
+
+  const chunks = chunkTextsForBatch(paragraphs, 30, 4500);
+  assert.equal(chunks.length, 1);
 });
 
 test('summarizeDecisions counts categories accurately', () => {

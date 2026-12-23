@@ -121,6 +121,19 @@ class DomFilter {
         .trim();
   }
 
+  static final RegExp _blankLineSplitPattern = RegExp(r'\n[ \t\u00a0]*\n+');
+
+  /// Splits multi-paragraph posts separated by blank lines into clean paragraphs.
+  static List<String> splitParagraphs(String rawText) {
+    return rawText
+        .replaceAll('\r\n', '\n')
+        .replaceAll('\r', '\n')
+        .split(_blankLineSplitPattern)
+        .map((part) => part.trim())
+        .where((part) => part.isNotEmpty)
+        .toList();
+  }
+
   /// Counts meaningful translatable word units across English, Spanish, French,
   /// Hebrew, Arabic, Cyrillic, Korean, Japanese, and Thai scripts.
   /// Unspaced scripts (Japanese Kana/Kanji, Thai) use ~2 chars per word unit.

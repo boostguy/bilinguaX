@@ -44,3 +44,32 @@ video::cue(.bilinguax-zh) {
   box-sizing: border-box;
   white-space: pre-wrap;
 }
+
+.bilinguax-translation.bilinguax-interleaved {
+  margin-top: 0;
+  margin-bottom: 0;
+  padding-top: 0;
+  border-top: none;
+  color: inherit;
+  white-space: normal;
+}
+
+.bilinguax-orig-para {
+  margin: 0;
+  color: inherit;
+  white-space: pre-wrap;
+}
+
+.bilinguax-para-zh {
+  margin: 0.28em 0 1em 0;
+  color: inherit;
+  font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+  line-height: 1.55;
+  font-weight: 400;
+  white-space: pre-wrap;
+}
+
+.bilinguax-para-zh:last-child {
+  margin-bottom: 0.2em;
+}
+

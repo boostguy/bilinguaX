@@ -113,8 +113,8 @@ export function InspectorSidebar({
         </div>
         <span className="text-[11px] text-slate-500">
           {config.provider === 'google'
-            ? 'zh-TW · batched up to 12 blocks per request'
-            : 'zh-Hant · native batch up to 25 blocks per request'}
+            ? 'zh-TW · batched up to 30 blocks per request'
+            : 'zh-Hant · native batch up to 40 blocks per request'}
         </span>
       </div>
 

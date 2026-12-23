@@ -19,6 +19,9 @@ external JSPromise<JSObject?> _storageGet(JSAny? defaults);
 @JS('chrome.runtime.onMessage.addListener')
 external void _onMessage(JSFunction listener);
 
+const String _hiddenOrigAttr = 'data-bilinguax-hidden-orig';
+const String _prevDisplayAttr = 'data-bilinguax-prev-display';
+
 BilinguaXConfig _config = const BilinguaXConfig();
 late final MutationWatcher _watcher;
 late final VideoCaptionHook _captionHook;
@@ -145,12 +148,198 @@ void _appendTranslation(web.Element source, String translatedText) {
   }
 }
 
+final RegExp _interleavedBreakPattern = RegExp(r'\n[ \t\u00a0]*\n+');
+
+bool _fragmentHasContent(web.DocumentFragment frag) {
+  final children = frag.childNodes;
+  for (var i = 0; i < children.length; i++) {
+    final child = children.item(i);
+    if (child == null) continue;
+    if (child.nodeType == web.Node.ELEMENT_NODE) return true;
+    if (child.nodeType == web.Node.TEXT_NODE && (child.textContent ?? '').trim().isNotEmpty) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void _trimFragmentEdgeWhitespace(web.DocumentFragment frag) {
+  while (frag.firstChild != null) {
+    final first = frag.firstChild!;
+    if (first.nodeType != web.Node.TEXT_NODE) break;
+    final trimmedLeft = (first.textContent ?? '').replaceFirst(RegExp(r'^\s+'), '');
+    if (trimmedLeft.isEmpty) {
+      frag.removeChild(first);
+    } else {
+      first.textContent = trimmedLeft;
+      break;
+    }
+  }
+  while (frag.lastChild != null) {
+    final last = frag.lastChild!;
+    if (last.nodeType != web.Node.TEXT_NODE) break;
+    final trimmedRight = (last.textContent ?? '').replaceFirst(RegExp(r'\s+$'), '');
+    if (trimmedRight.isEmpty) {
+      frag.removeChild(last);
+    } else {
+      last.textContent = trimmedRight;
+      break;
+    }
+  }
+}
+
+List<web.DocumentFragment> _splitSourceIntoParagraphFragments(web.Element source) {
+  final buckets = <web.DocumentFragment>[];
+  var current = web.document.createDocumentFragment();
+  var prevWasBr = false;
+
+  void flush() {
+    if (_fragmentHasContent(current)) {
+      _trimFragmentEdgeWhitespace(current);
+      buckets.add(current);
+      current = web.document.createDocumentFragment();
+    }
+    prevWasBr = false;
+  }
+
+  void walk(web.Node node) {
+    final children = node.childNodes;
+    for (var i = 0; i < children.length; i++) {
+      final child = children.item(i);
+      if (child == null) continue;
+
+      if (child.nodeType == web.Node.TEXT_NODE) {
+        final raw = (child.textContent ?? '')
+            .replaceAll('\r\n', '\n')
+            .replaceAll('\r', '\n');
+        final parts = raw.split(_interleavedBreakPattern);
+        for (var p = 0; p < parts.length; p++) {
+          if (p > 0) {
+            flush();
+          }
+          if (parts[p].isNotEmpty) {
+            current.appendChild(web.document.createTextNode(parts[p]));
+            if (parts[p].trim().isNotEmpty) {
+              prevWasBr = false;
+            }
+          }
+        }
+        continue;
+      }
+
+      if (child.nodeType == web.Node.ELEMENT_NODE && child is web.Element) {
+        final tag = child.tagName.toUpperCase();
+        if (tag == 'BR') {
+          if (prevWasBr) {
+            flush();
+          } else {
+            prevWasBr = true;
+            current.appendChild(child.cloneNode(false));
+          }
+          continue;
+        }
+        final innerRaw = (child.textContent ?? '')
+            .replaceAll('\r\n', '\n')
+            .replaceAll('\r', '\n');
+        if (tag == 'SPAN' && _interleavedBreakPattern.hasMatch(innerRaw)) {
+          walk(child);
+          continue;
+        }
+        prevWasBr = false;
+        current.appendChild(child.cloneNode(true));
+      }
+    }
+  }
+
+  walk(source);
+  flush();
+  return buckets;
+}
+
+void _appendInterleavedTranslation(
+  web.Element source,
+  List<String> origParagraphs,
+  List<String?> translatedParagraphs,
+) {
+  if (source.nextElementSibling?.classList.contains(DomFilter.translationClass) == true) {
+    return;
+  }
+
+  final sourceClasses = (source.getAttribute('class') ?? '').trim();
+  final container = web.document.createElement('div')
+    ..className = sourceClasses.isNotEmpty
+        ? '$sourceClasses ${DomFilter.translationClass} bilinguax-interleaved'
+        : '${DomFilter.translationClass} bilinguax-interleaved';
+  if (container is! web.HTMLElement) return;
+  container.setAttribute(DomFilter.processedAttr, 'true');
+  container.setAttribute('data-bilinguax-mode', 'interleaved');
+  container.setAttribute('data-bilinguax-provider', _config.provider.id);
+
+  final dirAttr = source.getAttribute('dir');
+  if (dirAttr != null && dirAttr.isNotEmpty) {
+    container.setAttribute('dir', dirAttr);
+  }
+  final sourceLang = source.getAttribute('lang');
+
+  final fragments = _splitSourceIntoParagraphFragments(source);
+  final useFragments = fragments.length == origParagraphs.length;
+
+  final opacityStr = _config.translationOpacity.toStringAsFixed(2);
+  final fontSizeStr = '${(_config.translationFontScale * 100).round()}%';
+
+  for (var i = 0; i < origParagraphs.length; i++) {
+    final origDiv = web.document.createElement('div')
+      ..className = 'bilinguax-orig-para';
+    if (origDiv is web.HTMLElement && sourceLang != null && sourceLang.isNotEmpty) {
+      origDiv.setAttribute('lang', sourceLang);
+    }
+    if (useFragments) {
+      origDiv.appendChild(fragments[i]);
+    } else {
+      origDiv.textContent = origParagraphs[i];
+    }
+    container.appendChild(origDiv);
+
+    final zh = i < translatedParagraphs.length ? translatedParagraphs[i] : null;
+    if (zh != null && zh.isNotEmpty) {
+      final zhDiv = web.document.createElement('div')
+        ..className = 'bilinguax-para-zh'
+        ..textContent = zh;
+      if (zhDiv is web.HTMLElement) {
+        zhDiv.setAttribute('lang', 'zh-Hant');
+        zhDiv.style.opacity = opacityStr;
+        zhDiv.style.fontSize = fontSizeStr;
+      }
+      container.appendChild(zhDiv);
+    }
+  }
+
+  // Keep the original X DOM node intact (hidden) so React never throws and Show Origin restores it losslessly.
+  if (source is web.HTMLElement) {
+    source.setAttribute(_prevDisplayAttr, source.style.display);
+    source.setAttribute(_hiddenOrigAttr, 'true');
+    source.style.display = 'none';
+  }
+  source.insertAdjacentElement('afterend', container);
+}
+
 int _countInjectedNodes() {
   return web.document.querySelectorAll('.${DomFilter.translationClass}').length;
 }
 
 int _clearInjectedNodes() {
   _captionHook.clearOverlays(web.document);
+
+  final hidden = web.document.querySelectorAll('[$_hiddenOrigAttr]');
+  for (var i = 0; i < hidden.length; i++) {
+    final el = hidden.item(i);
+    if (el is web.HTMLElement) {
+      el.style.display = el.getAttribute(_prevDisplayAttr) ?? '';
+      el.removeAttribute(_prevDisplayAttr);
+      el.removeAttribute(_hiddenOrigAttr);
+    }
+  }
+
   final injected = web.document.querySelectorAll('.${DomFilter.translationClass}');
   final clearedCount = injected.length;
   for (var i = injected.length - 1; i >= 0; i--) {
@@ -200,7 +389,9 @@ Future<int> _scanPage({String trigger = 'auto'}) async {
           'minWords=${_config.minWords} candidates=${candidates.length}',
     );
 
-    final eligible = <(web.Element, String)>[];
+    // Each queued entry maps a DOM element to its paragraph slice in batchedTexts.
+    final queued = <(web.Element, List<String>, int)>[];
+    final batchedTexts = <String>[];
 
     for (final element in candidates) {
       final verdict = DomFilter.evaluate(element, _config);
@@ -216,29 +407,47 @@ Future<int> _scanPage({String trigger = 'auto'}) async {
         continue;
       }
 
+      final isSubtitle = DomFilter.isSubtitleNode(element);
+      final paragraphs = !isSubtitle && DomFilter.isXPostNode(element)
+          ? DomFilter.splitParagraphs(rawText)
+          : <String>[rawText];
+      final effectiveParagraphs = paragraphs.length >= 2 ? paragraphs : <String>[rawText];
+
       BilinguaXLogger.info(
         'filter',
-        'QUEUE <${element.tagName.toLowerCase()}> (${verdict.wordCount}w) text="${BilinguaXLogger.snippet(rawText)}"',
+        'QUEUE <${element.tagName.toLowerCase()}> (${verdict.wordCount}w, ${effectiveParagraphs.length}p) '
+            'text="${BilinguaXLogger.snippet(rawText)}"',
       );
       element.setAttribute(DomFilter.processedAttr, 'true');
-      eligible.add((element, rawText));
+      final startIndex = batchedTexts.length;
+      batchedTexts.addAll(effectiveParagraphs);
+      queued.add((element, effectiveParagraphs, startIndex));
     }
 
-    if (eligible.isNotEmpty) {
-      final texts = eligible.map((entry) => entry.$2).toList();
-      final translations = await _requestBatchTranslation(texts, _config.provider);
+    if (queued.isNotEmpty) {
+      final translations = await _requestBatchTranslation(batchedTexts, _config.provider);
 
       if (_contextInvalidated || translations == null) {
-        for (final entry in eligible) {
+        for (final entry in queued) {
           entry.$1.removeAttribute(DomFilter.processedAttr);
         }
-        failed = eligible.length;
+        failed = queued.length;
       } else {
-        for (var i = 0; i < eligible.length; i++) {
-          final element = eligible[i].$1;
-          final translated = i < translations.length ? translations[i] : null;
-          if (translated != null && translated.isNotEmpty) {
-            _appendTranslation(element, translated);
+        for (final entry in queued) {
+          final element = entry.$1;
+          final paragraphs = entry.$2;
+          final start = entry.$3;
+          final end = start + paragraphs.length;
+          final slice = end <= translations.length
+              ? translations.sublist(start, end)
+              : List<String?>.filled(paragraphs.length, null);
+
+          if (slice.any((item) => item != null && item.isNotEmpty)) {
+            if (paragraphs.length >= 2) {
+              _appendInterleavedTranslation(element, paragraphs, slice);
+            } else {
+              _appendTranslation(element, slice.first!);
+            }
             translatedNow += 1;
           } else {
             failed += 1;

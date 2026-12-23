@@ -10,27 +10,47 @@ import 'translator.dart';
 class GoogleTranslator implements TranslatorService {
   static const String _batchDelimiter = '\n\n⸻\n\n';
   static final RegExp _splitPattern = RegExp(r'\s*⸻\s*');
+  static final RegExp _blankLinePattern = RegExp(r'\n[ \t\u00a0]*\n+');
 
   @override
   TranslateProvider get provider => TranslateProvider.google;
 
   @override
   Future<String> translateToTraditionalChinese(String text) async {
-    final uri = Uri.https('translate.googleapis.com', '/translate_a/single', {
-      'client': 'gtx',
-      'sl': 'auto',
-      'tl': 'zh-TW',
-      'dt': 't',
-      'q': text,
-    });
-
     final watch = Stopwatch()..start();
-    BilinguaXLogger.info(
-      'google',
-      'GET translate_a/single (${text.length} chars): "${BilinguaXLogger.snippet(text)}"',
-    );
-
-    final response = await http.get(uri).timeout(const Duration(seconds: 6));
+    final response = text.length > 1800
+        ? await (() {
+            BilinguaXLogger.info(
+              'google',
+              'POST translate_a/single (${text.length} chars): "${BilinguaXLogger.snippet(text)}"',
+            );
+            return http
+                .post(
+                  Uri.https('translate.googleapis.com', '/translate_a/single', {
+                    'client': 'gtx',
+                    'sl': 'auto',
+                    'tl': 'zh-TW',
+                    'dt': 't',
+                  }),
+                  headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'},
+                  body: {'q': text},
+                )
+                .timeout(const Duration(seconds: 8));
+          })()
+        : await (() {
+            final uri = Uri.https('translate.googleapis.com', '/translate_a/single', {
+              'client': 'gtx',
+              'sl': 'auto',
+              'tl': 'zh-TW',
+              'dt': 't',
+              'q': text,
+            });
+            BilinguaXLogger.info(
+              'google',
+              'GET translate_a/single (${text.length} chars): "${BilinguaXLogger.snippet(text)}"',
+            );
+            return http.get(uri).timeout(const Duration(seconds: 8));
+          })();
     watch.stop();
 
     BilinguaXLogger.info(
@@ -87,6 +107,27 @@ class GoogleTranslator implements TranslatorService {
         'BATCH OK: aligned ${parts.length}/${texts.length} items from 1 API request',
       );
       return parts;
+    }
+
+    // If delimiter markers were altered but every input is a single paragraph,
+    // reuse preserved blank-line breaks from this same response before falling back.
+    final inputsAreSingleParagraph = texts.every((t) => !_blankLinePattern.hasMatch(t));
+    if (inputsAreSingleParagraph) {
+      final paraParts = translatedJoined
+          .replaceAll('⸻', '')
+          .replaceAll('\r\n', '\n')
+          .replaceAll('\r', '\n')
+          .split(_blankLinePattern)
+          .map((part) => part.trim())
+          .where((part) => part.isNotEmpty)
+          .toList();
+      if (paraParts.length == texts.length) {
+        BilinguaXLogger.info(
+          'google',
+          'BATCH OK (blank-line fallback): aligned ${paraParts.length}/${texts.length} items from 1 API request',
+        );
+        return paraParts;
+      }
     }
 
     BilinguaXLogger.warn(
