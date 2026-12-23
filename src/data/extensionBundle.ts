@@ -19,6 +19,7 @@ import googleTranslatorDart from '../../extension/lib/services/google_translator
 import bingTranslatorDart from '../../extension/lib/services/bing_translator.dart?raw';
 import videoCaptionHookDart from '../../extension/lib/services/video_caption_hook.dart?raw';
 import youtubeCaptionHookDart from '../../extension/lib/services/youtube_caption_hook.dart?raw';
+import translationCacheDart from '../../extension/lib/services/translation_cache.dart?raw';
 import mutationWatcherDart from '../../extension/lib/observers/mutation_watcher.dart?raw';
 import iconSvg from '../../extension/web/icons/icon.svg?raw';
 import icon16Url from '../../extension/web/icons/icon16.png?url';
@@ -92,7 +93,13 @@ export function getExtensionFiles(config?: BilinguaXConfig): ExtensionFileEntry[
       path: 'web/background.dart',
       language: 'dart',
       content: backgroundDart,
-      description: 'MV3 service worker bridging translation requests with LRU caching',
+      description: 'MV3 service worker bridging translation requests with two-bucket LRU caching',
+    },
+    {
+      path: 'lib/services/translation_cache.dart',
+      language: 'dart',
+      content: translationCacheDart,
+      description: 'Normalized two-bucket LRU cache (persistent short phrases + in-memory long text)',
     },
     {
       path: 'lib/services/google_translator.dart',

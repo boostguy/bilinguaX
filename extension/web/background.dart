@@ -1,25 +1,54 @@
 import 'dart:js_interop';
 import 'package:bilinguax/core/logger.dart';
 import 'package:bilinguax/models/bilinguax_config.dart';
+import 'package:bilinguax/services/translation_cache.dart';
 import 'package:bilinguax/services/translator.dart';
 
 @JS('chrome.runtime.onMessage.addListener')
 external void _onMessageAddListener(JSFunction listener);
 
-final Map<String, String> _cache = <String, String>{};
+@JS('chrome.storage.local.get')
+external JSPromise<JSObject?> _localStorageGet(JSAny? keys);
+
+@JS('chrome.storage.local.set')
+external JSPromise<JSAny?> _localStorageSet(JSAny? items);
+
+const String _shortCacheStorageKey = 'bilinguax_short_cache_v1';
+
+final TranslationCache _cache = TranslationCache(
+  shortMaxEntries: 1000,
+  longMaxEntries: 500,
+  loadShort: _loadShortCache,
+  saveShort: _saveShortCache,
+);
+
 final Map<TranslateProvider, TranslatorService> _translators =
     <TranslateProvider, TranslatorService>{};
-const int _maxCacheEntries = 400;
+
+Future<Map<String, String>?> _loadShortCache() async {
+  final res = await _localStorageGet([_shortCacheStorageKey].jsify()).toDart;
+  final raw = res?.dartify();
+  if (raw is! Map) return null;
+  final bucket = raw[_shortCacheStorageKey];
+  if (bucket is! Map) return null;
+
+  final out = <String, String>{};
+  for (final entry in bucket.entries) {
+    final k = entry.key;
+    final v = entry.value;
+    if (k is String && v is String && k.isNotEmpty && v.isNotEmpty) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+Future<void> _saveShortCache(Map<String, String> entries) async {
+  await _localStorageSet({_shortCacheStorageKey: entries}.jsify()).toDart;
+}
 
 TranslatorService _getTranslator(TranslateProvider provider) {
   return _translators.putIfAbsent(provider, () => createTranslator(provider));
-}
-
-void _putCache(String key, String value) {
-  if (_cache.length >= _maxCacheEntries) {
-    _cache.remove(_cache.keys.first);
-  }
-  _cache[key] = value;
 }
 
 Future<Map<String, Object>> _handleBatch(
@@ -27,21 +56,25 @@ Future<Map<String, Object>> _handleBatch(
   TranslateProvider provider,
 ) async {
   final watch = Stopwatch()..start();
+  await _cache.ensureLoaded();
+
   final results = List<String?>.filled(rawTexts.length, null);
   final uncachedUnique = <String>[];
-  final uncachedSet = <String>{};
+  final uncachedNormalizedKeys = <String>{};
   var cachedCount = 0;
 
   for (var i = 0; i < rawTexts.length; i++) {
     final text = rawTexts[i].trim();
     if (text.isEmpty) continue;
-    final key = '${provider.id}::$text';
-    final cached = _cache[key];
+    final cached = _cache.get(provider, text);
     if (cached != null) {
       results[i] = cached;
       cachedCount += 1;
-    } else if (uncachedSet.add(text)) {
-      uncachedUnique.add(text);
+    } else {
+      final normKey = _cache.normalizeKey(provider, text);
+      if (normKey.isNotEmpty && uncachedNormalizedKeys.add(normKey)) {
+        uncachedUnique.add(text);
+      }
     }
   }
 
@@ -60,7 +93,7 @@ Future<Map<String, Object>> _handleBatch(
     apiCalls += 1;
     final translatedChunk = await translator.translateBatchToTraditionalChinese(chunk);
     for (var j = 0; j < chunk.length; j++) {
-      _putCache('${provider.id}::${chunk[j]}', translatedChunk[j]);
+      _cache.put(provider, chunk[j], translatedChunk[j]);
     }
   }
 
@@ -68,7 +101,7 @@ Future<Map<String, Object>> _handleBatch(
     if (results[i] != null) continue;
     final text = rawTexts[i].trim();
     if (text.isEmpty) continue;
-    results[i] = _cache['${provider.id}::$text'];
+    results[i] = _cache.get(provider, text);
   }
 
   watch.stop();
@@ -76,7 +109,9 @@ Future<Map<String, Object>> _handleBatch(
     'background',
     'BATCH [${provider.id}] requested=${rawTexts.length} cached=$cachedCount '
         'uniqueMiss=${uncachedUnique.length} apiCalls=$apiCalls '
-        'in ${watch.elapsedMilliseconds}ms (cache=${_cache.length}/$_maxCacheEntries)',
+        'in ${watch.elapsedMilliseconds}ms '
+        '(short=${_cache.shortSize}/${_cache.shortMaxEntries} '
+        'long=${_cache.longSize}/${_cache.longMaxEntries})',
   );
 
   return {
