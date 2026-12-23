@@ -67,6 +67,11 @@ class DomFilter {
     '[data-testid="card.layoutSmall.detail"] div[dir="auto"]',
   ];
 
+  static const List<String> _xTrendingSelectors = [
+    'h1.text-title4',
+    'p.text-body.text-primary',
+  ];
+
   static const List<String> _xSubtitleSelectors = [
     '[data-testid="videoPlayer"] [data-testid="captionText"]',
     '[data-testid="videoPlayer"] [aria-live="polite"]',
@@ -108,6 +113,11 @@ class DomFilter {
       return TargetSite.youtube;
     }
     return TargetSite.general;
+  }
+
+  static bool isXTrendingPath(String pathname) {
+    final path = pathname.toLowerCase();
+    return path == '/i/trending' || path.startsWith('/i/trending/');
   }
 
   static String _cleanForCounting(String rawText) {
@@ -246,6 +256,11 @@ class DomFilter {
     if (site == TargetSite.x) {
       for (final selector in _xPostSelectors) {
         _collect(document, selector, results);
+      }
+      if (isXTrendingPath(document.location?.pathname ?? '')) {
+        for (final selector in _xTrendingSelectors) {
+          _collect(document, selector, results);
+        }
       }
       for (final selector in _xSubtitleSelectors) {
         _collect(document, selector, results);

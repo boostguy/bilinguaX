@@ -1,8 +1,21 @@
+# Dart & Chrome Extension artifacts
+extension/.dart_tool/
+extension/dist/
+extension/build/
+extension/keys/*.pem
+*.crx
+*.zip
+*.deps
+*.map
+*.info.json
+
+# OS & tooling
+.DS_Store
+*.log
+.playwright-cli/
 node_modules/
 build/
 dist/
 coverage/
-.DS_Store
-*.log
 .env*
 !.env.example
