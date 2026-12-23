@@ -1,0 +1,6 @@
+{
+  "name": "BilinguaX",
+  "description": "Bilingual English-to-Traditional-Chinese Chrome extension studio and Dart MV3 source builder focused on X posts, YouTube subtitles, and main article text.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

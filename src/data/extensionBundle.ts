@@ -1,0 +1,218 @@
+import JSZip from 'jszip';
+import type { BilinguaXConfig } from '../utils/bilinguaxEngine';
+
+import pubspecYaml from '../../extension/pubspec.yaml?raw';
+import buildSh from '../../extension/build.sh?raw';
+import readmeMd from '../../extension/README.md?raw';
+import manifestJson from '../../extension/web/manifest.json?raw';
+import contentStylesCss from '../../extension/web/content_styles.css?raw';
+import popupHtml from '../../extension/web/popup.html?raw';
+import popupCss from '../../extension/web/popup.css?raw';
+import popupDart from '../../extension/web/popup.dart?raw';
+import backgroundDart from '../../extension/web/background.dart?raw';
+import contentScriptDart from '../../extension/web/content_script.dart?raw';
+import configDart from '../../extension/lib/models/bilinguax_config.dart?raw';
+import domFilterDart from '../../extension/lib/core/dom_filter.dart?raw';
+import translatorDart from '../../extension/lib/services/translator.dart?raw';
+import googleTranslatorDart from '../../extension/lib/services/google_translator.dart?raw';
+import bingTranslatorDart from '../../extension/lib/services/bing_translator.dart?raw';
+import mutationWatcherDart from '../../extension/lib/observers/mutation_watcher.dart?raw';
+
+export interface ExtensionFileEntry {
+  path: string;
+  language: 'dart' | 'json' | 'yaml' | 'html' | 'css' | 'sh' | 'md';
+  content: string;
+  description: string;
+}
+
+export function buildCustomizedConfigDart(base: string, config: BilinguaXConfig): string {
+  const providerEnum =
+    config.provider === 'bing' ? 'TranslateProvider.bing' : 'TranslateProvider.google';
+  const tagEnum = config.appendTag === 'p' ? 'AppendTag.p' : 'AppendTag.div';
+  const opacity = (config.translationOpacity / 100).toFixed(2);
+  const scale = (config.translationFontScale / 100).toFixed(2);
+
+  return base
+    .replace('this.enabled = true,', `this.enabled = ${config.enabled},`)
+    .replace('this.provider = TranslateProvider.google,', `this.provider = ${providerEnum},`)
+    .replace('this.appendTag = AppendTag.div,', `this.appendTag = ${tagEnum},`)
+    .replace('this.minWords = 5,', `this.minWords = ${config.minWords},`)
+    .replace(
+      'this.allowShortSubtitles = true,',
+      `this.allowShortSubtitles = ${config.allowShortSubtitles},`,
+    )
+    .replace('this.translateXPosts = true,', `this.translateXPosts = ${config.translateXPosts},`)
+    .replace(
+      'this.translateXSubtitles = true,',
+      `this.translateXSubtitles = ${config.translateXSubtitles},`,
+    )
+    .replace(
+      'this.translateYouTubeSubtitles = true,',
+      `this.translateYouTubeSubtitles = ${config.translateYouTubeSubtitles},`,
+    )
+    .replace(
+      'this.translateMainBody = true,',
+      `this.translateMainBody = ${config.translateMainBody},`,
+    )
+    .replace(
+      'this.skipUiComponents = true,',
+      `this.skipUiComponents = ${config.skipUiComponents},`,
+    )
+    .replace('this.translationOpacity = 0.88,', `this.translationOpacity = ${opacity},`)
+    .replace('this.translationFontScale = 0.94,', `this.translationFontScale = ${scale},`);
+}
+
+export function getExtensionFiles(config?: BilinguaXConfig): ExtensionFileEntry[] {
+  const customizedConfig = config ? buildCustomizedConfigDart(configDart, config) : configDart;
+  return [
+    {
+      path: 'lib/core/dom_filter.dart',
+      language: 'dart',
+      content: domFilterDart,
+      description: 'Site detection, UI exclusion, main-body selector scoping, and min-word rules',
+    },
+    {
+      path: 'web/content_script.dart',
+      language: 'dart',
+      content: contentScriptDart,
+      description: 'Injects sibling <div> or <p> translations while preserving original English text',
+    },
+    {
+      path: 'web/background.dart',
+      language: 'dart',
+      content: backgroundDart,
+      description: 'MV3 service worker bridging translation requests with LRU caching',
+    },
+    {
+      path: 'lib/services/google_translator.dart',
+      language: 'dart',
+      content: googleTranslatorDart,
+      description: 'Google Translate client targeting Traditional Chinese (zh-TW)',
+    },
+    {
+      path: 'lib/services/bing_translator.dart',
+      language: 'dart',
+      content: bingTranslatorDart,
+      description: 'Bing / Microsoft Translator client with Edge auth token caching (zh-Hant)',
+    },
+    {
+      path: 'lib/services/translator.dart',
+      language: 'dart',
+      content: translatorDart,
+      description: 'TranslatorService interface and provider factory',
+    },
+    {
+      path: 'lib/observers/mutation_watcher.dart',
+      language: 'dart',
+      content: mutationWatcherDart,
+      description: 'Debounced MutationObserver for infinite X feeds and YouTube subtitles',
+    },
+    {
+      path: 'lib/models/bilinguax_config.dart',
+      language: 'dart',
+      content: customizedConfig,
+      description: 'Sound null-safe configuration model synced with Studio defaults',
+    },
+    {
+      path: 'web/popup.dart',
+      language: 'dart',
+      content: popupDart,
+      description: 'Popup UI controller reading and saving chrome.storage.sync',
+    },
+    {
+      path: 'web/popup.html',
+      language: 'html',
+      content: popupHtml,
+      description: 'Extension toolbar popup markup',
+    },
+    {
+      path: 'web/popup.css',
+      language: 'css',
+      content: popupCss,
+      description: 'Extension toolbar popup styles',
+    },
+    {
+      path: 'web/content_styles.css',
+      language: 'css',
+      content: contentStylesCss,
+      description: 'Injected bilingual paragraph and subtitle typography rules',
+    },
+    {
+      path: 'web/manifest.json',
+      language: 'json',
+      content: manifestJson,
+      description: 'Chrome Manifest V3 configuration referencing compiled Dart bundles',
+    },
+    {
+      path: 'pubspec.yaml',
+      language: 'yaml',
+      content: pubspecYaml,
+      description: 'Dart 3 package manifest (http, web, lints)',
+    },
+    {
+      path: 'build.sh',
+      language: 'sh',
+      content: buildSh,
+      description: 'Compiles web/*.dart into dist/*.dart.js via dart compile js',
+    },
+    {
+      path: 'README.md',
+      language: 'md',
+      content: readmeMd,
+      description: 'Compilation and Chrome Load Unpacked instructions',
+    },
+  ];
+}
+
+async function renderIconPng(size: number): Promise<Blob | null> {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const radius = Math.round(size * 0.22);
+  ctx.fillStyle = '#1d4ed8';
+  ctx.beginPath();
+  ctx.roundRect(0, 0, size, size, radius);
+  ctx.fill();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `700 ${Math.round(size * 0.44)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('BX', size / 2, size / 2 + size * 0.03);
+
+  return new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+}
+
+export async function downloadExtensionZip(config: BilinguaXConfig): Promise<void> {
+  const zip = new JSZip();
+  const root = zip.folder('bilinguax-dart-extension');
+  if (!root) {
+    throw new Error('Failed to initialize ZIP archive.');
+  }
+
+  for (const file of getExtensionFiles(config)) {
+    root.file(file.path, file.content);
+  }
+
+  // Generate clean PNG icons matching Chrome MV3 icon dimensions.
+  const sizes = [16, 48, 128];
+  for (const size of sizes) {
+    const blob = await renderIconPng(size);
+    if (blob) {
+      root.file(`web/icons/icon${size}.png`, blob);
+    }
+  }
+
+  const archiveBlob = await zip.generateAsync({ type: 'blob' });
+  const url = URL.createObjectURL(archiveBlob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = 'bilinguax-dart-extension.zip';
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
