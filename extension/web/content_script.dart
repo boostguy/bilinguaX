@@ -4,6 +4,7 @@ import 'package:bilinguax/core/dom_filter.dart';
 import 'package:bilinguax/core/logger.dart';
 import 'package:bilinguax/models/bilinguax_config.dart';
 import 'package:bilinguax/observers/mutation_watcher.dart';
+import 'package:bilinguax/services/video_caption_hook.dart';
 import 'package:web/web.dart' as web;
 
 @JS('chrome.runtime.id')
@@ -20,6 +21,7 @@ external void _onMessage(JSFunction listener);
 
 BilinguaXConfig _config = const BilinguaXConfig();
 late final MutationWatcher _watcher;
+late final VideoCaptionHook _captionHook;
 bool _isScanning = false;
 bool _isTranslated = false;
 bool _contextInvalidated = false;
@@ -148,6 +150,7 @@ int _countInjectedNodes() {
 }
 
 int _clearInjectedNodes() {
+  _captionHook.clearOverlays(web.document);
   final injected = web.document.querySelectorAll('.${DomFilter.translationClass}');
   final clearedCount = injected.length;
   for (var i = injected.length - 1; i >= 0; i--) {
@@ -186,6 +189,9 @@ Future<int> _scanPage({String trigger = 'auto'}) async {
   try {
     final hostname = web.window.location.hostname;
     final site = DomFilter.detectSite(hostname);
+    if (site == TargetSite.x) {
+      _captionHook.scanVideos(web.document);
+    }
     final candidates = DomFilter.queryCandidates(web.document, site, _config);
 
     BilinguaXLogger.info(
@@ -265,6 +271,15 @@ Future<int> _scanPage({String trigger = 'auto'}) async {
 }
 
 Future<void> main() async {
+  _captionHook = VideoCaptionHook(
+    getConfig: () => _config,
+    isContextValid: _isExtensionContextValid,
+    translateCue: (text) async {
+      final list = await _requestBatchTranslation([text], _config.provider);
+      return list != null && list.isNotEmpty ? list.first : null;
+    },
+  );
+
   _watcher = MutationWatcher(
     onMutation: () {
       if (!_isExtensionContextValid()) {
