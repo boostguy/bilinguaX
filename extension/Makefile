@@ -17,9 +17,10 @@ build: ## Compile Dart 3 bundles into dist/ and bump manifest patch version
 	@set -euo pipefail; \
 	rm -rf "$(DIST)" && mkdir -p "$(DIST)/icons"; \
 	dart pub get; \
-	dart compile js -O2 -o "$(DIST)/background.dart.js" web/background.dart; \
-	dart compile js -O2 -o "$(DIST)/content_script.dart.js" web/content_script.dart; \
-	dart compile js -O2 -o "$(DIST)/popup.dart.js" web/popup.dart; \
+	dart compile js -O2 --no-source-maps -o "$(DIST)/background.dart.js" web/background.dart; \
+	dart compile js -O2 --no-source-maps -o "$(DIST)/content_script.dart.js" web/content_script.dart; \
+	dart compile js -O2 --no-source-maps -o "$(DIST)/popup.dart.js" web/popup.dart; \
+	rm -f "$(DIST)"/*.deps "$(DIST)"/*.map "$(DIST)"/*.info.json; \
 	cur=$$(sed -n 's/.*"version":[[:space:]]*"\([^"]*\)".*/\1/p' "$(MANIFEST)" | head -n 1); \
 	test -n "$$cur" || { echo "Error: Could not read version from $(MANIFEST)" >&2; exit 1; }; \
 	next=$$(echo "$$cur" | awk -F. -v OFS=. '{ if (NF == 0 || $$NF !~ /^[0-9]+$$/) exit 1; $$NF = $$NF + 1; print }'); \
@@ -50,7 +51,7 @@ crx: build ## Build and pack a signed .crx
 
 zip: build ## Build and package a Chrome Web Store .zip
 	@mkdir -p "$(OUT)" && rm -f "$(OUT)/$(NAME).zip"
-	@(cd "$(DIST)" && zip -qr "$(abspath $(OUT)/$(NAME).zip)" . -x "*.DS_Store" -x "__MACOSX/*")
+	@(cd "$(DIST)" && zip -qr "$(abspath $(OUT)/$(NAME).zip)" . -x "*.DS_Store" -x "__MACOSX/*" -x "*.deps" -x "*.map")
 	@echo "Zipped: $(OUT)/$(NAME).zip"
 
 clean: ## Remove dist/ and build/ (keeps signing key)
