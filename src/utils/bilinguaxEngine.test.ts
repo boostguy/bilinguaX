@@ -7,6 +7,9 @@ import {
   countEnglishWords,
   evaluateNode,
   isPredominantlyCjk,
+  normalizeDomain,
+  parseDomainList,
+  resolveDomainPolicy,
   splitBatchTranslation,
   splitParagraphs,
   summarizeDecisions,
@@ -209,4 +212,23 @@ test('summarizeDecisions counts categories accurately', () => {
     { shouldTranslate: false, wordCount: 3, reason: 'short', category: 'skipped_short' },
   ]);
   assert.deepEqual(summary, { translated: 2, skippedUi: 1, skippedShort: 1 });
+});
+
+test('normalizeDomain, parseDomainList, and resolveDomainPolicy enforce Blacklist > Whitelist > Manual', () => {
+  assert.equal(normalizeDomain('https://*.X.com:443/home?foo=1'), 'x.com');
+  assert.equal(normalizeDomain('  Mail.Google.COM.  '), 'mail.google.com');
+  assert.deepEqual(
+    parseDomainList('https://x.com/home, youtube.com\nX.COM; *.reddit.com'),
+    ['x.com', 'youtube.com', 'reddit.com'],
+  );
+
+  const policyConfig = {
+    whitelistDomains: ['x.com', 'youtube.com', 'docs.example.com'],
+    blacklistDomains: ['mail.google.com', 'docs.example.com'],
+  };
+  assert.equal(resolveDomainPolicy('mobile.x.com', policyConfig), 'whitelisted');
+  assert.equal(resolveDomainPolicy('www.youtube.com', policyConfig), 'whitelisted');
+  assert.equal(resolveDomainPolicy('mail.google.com', policyConfig), 'blacklisted');
+  assert.equal(resolveDomainPolicy('docs.example.com', policyConfig), 'blacklisted');
+  assert.equal(resolveDomainPolicy('en.wikipedia.org', policyConfig), 'manual');
 });

@@ -22,15 +22,36 @@ external void _onMessage(JSFunction listener);
 
 const String _hiddenOrigAttr = 'data-bilinguax-hidden-orig';
 const String _prevDisplayAttr = 'data-bilinguax-prev-display';
+const String _origSigAttr = 'data-bilinguax-orig-sig';
 
 BilinguaXConfig _config = const BilinguaXConfig();
+DomainPolicy _sitePolicy = DomainPolicy.manual;
 late final MutationWatcher _watcher;
 late final VideoCaptionHook _captionHook;
 late final YouTubeCaptionHook _ytCaptionHook;
 bool _isScanning = false;
 bool _rescanPending = false;
 bool _isTranslated = false;
+bool _manualActive = false;
 bool _contextInvalidated = false;
+
+void _stopWatchers() {
+  _watcher.stop();
+  _ytCaptionHook.stop();
+}
+
+void _startWatchers() {
+  final body = web.document.body;
+  if (body != null) {
+    _watcher.start(body);
+  }
+}
+
+bool _shouldAutoTranslate() {
+  if (_sitePolicy == DomainPolicy.blacklisted) return false;
+  if (_sitePolicy == DomainPolicy.whitelisted) return _config.enabled;
+  return _manualActive && _config.enabled;
+}
 
 bool _isExtensionContextValid() {
   if (_contextInvalidated) return false;
@@ -48,8 +69,7 @@ bool _isInvalidatedError(Object err) {
 void _handleContextInvalidated([Object? err]) {
   if (_contextInvalidated) return;
   _contextInvalidated = true;
-  _watcher.stop();
-  _ytCaptionHook.stop();
+  _stopWatchers();
   BilinguaXLogger.warn(
     'content',
     'Extension context invalidated (extension was reloaded). '
@@ -260,6 +280,53 @@ List<web.DocumentFragment> _splitSourceIntoParagraphFragments(web.Element source
   return buckets;
 }
 
+String _textSignature(String text) {
+  final head = text.length > 32 ? text.substring(0, 32) : text;
+  final tail = text.length > 32 ? text.substring(text.length - 32) : text;
+  return '${text.length}|$head|$tail';
+}
+
+void _resetElementTranslation(web.Element source) {
+  final next = source.nextElementSibling;
+  if (next != null && next.classList.contains(DomFilter.translationClass)) {
+    next.remove();
+  }
+  if (source is web.HTMLElement && source.getAttribute(_hiddenOrigAttr) == 'true') {
+    source.style.display = source.getAttribute(_prevDisplayAttr) ?? '';
+    source.removeAttribute(_prevDisplayAttr);
+    source.removeAttribute(_hiddenOrigAttr);
+  }
+  source.removeAttribute(DomFilter.processedAttr);
+  source.removeAttribute(_origSigAttr);
+}
+
+void _proxyClonedButtons(web.Element source, web.Element container) {
+  final origButtons = source.querySelectorAll('button');
+  final clonedButtons = container.querySelectorAll('button');
+  final count = origButtons.length < clonedButtons.length
+      ? origButtons.length
+      : clonedButtons.length;
+  for (var i = 0; i < count; i++) {
+    final orig = origButtons.item(i);
+    final clone = clonedButtons.item(i);
+    if (orig is! web.HTMLElement || clone is! web.HTMLElement) continue;
+    clone.addEventListener(
+      'click',
+      ((web.Event event) {
+        event.preventDefault();
+        event.stopPropagation();
+        _resetElementTranslation(source);
+        orig.click();
+        Timer(const Duration(milliseconds: 120), () {
+          if (_isExtensionContextValid() && _config.enabled) {
+            unawaited(_scanPage(trigger: 'showMore'));
+          }
+        });
+      }).toJS,
+    );
+  }
+}
+
 void _appendInterleavedTranslation(
   web.Element source,
   List<String> origParagraphs,
@@ -318,6 +385,11 @@ void _appendInterleavedTranslation(
     }
   }
 
+  // Forward clicks on cloned Show More / Show Less buttons to React's real hidden button.
+  if (useFragments) {
+    _proxyClonedButtons(source, container);
+  }
+
   // Keep the original X DOM node intact (hidden) so React never throws and Show Origin restores it losslessly.
   if (source is web.HTMLElement) {
     source.setAttribute(_prevDisplayAttr, source.style.display);
@@ -355,6 +427,7 @@ int _clearInjectedNodes() {
     final el = processed.item(i);
     if (el is web.Element) {
       el.removeAttribute(DomFilter.processedAttr);
+      el.removeAttribute(_origSigAttr);
     }
   }
   _isTranslated = false;
@@ -367,7 +440,7 @@ Future<int> _scanPage({String trigger = 'auto'}) async {
     _handleContextInvalidated();
     return 0;
   }
-  if (!_config.enabled) {
+  if (!_config.enabled || !_shouldAutoTranslate()) {
     return _countInjectedNodes();
   }
   if (_isScanning) {
@@ -398,13 +471,27 @@ Future<int> _scanPage({String trigger = 'auto'}) async {
           'minWords=${_config.minWords} candidates=${candidates.length}',
     );
 
-    // Each queued entry maps a DOM element to its paragraph slice in batchedTexts.
-    final queued = <(web.Element, List<String>, int)>[];
+    // Each queued entry maps a DOM element to its paragraph list and batch index per paragraph (-1 = skip translating).
+    final queued = <(web.Element, List<String>, List<int>)>[];
     final batchedTexts = <String>[];
 
     for (final element in candidates) {
+      final isXPost = DomFilter.isXPostNode(element);
+      final rawText = DomFilter.readCleanText(element);
+      final currentSig = _textSignature(rawText);
+
+      // Re-translate X posts whose text expanded/changed (e.g. after clicking Show more).
+      if (isXPost &&
+          !element.classList.contains(DomFilter.translationClass) &&
+          element.getAttribute(DomFilter.processedAttr) == 'true') {
+        final prevSig = element.getAttribute(_origSigAttr);
+        if (prevSig != null && prevSig.isNotEmpty && prevSig != currentSig) {
+          BilinguaXLogger.info('content', 'X post text changed (Show more/less); re-translating.');
+          _resetElementTranslation(element);
+        }
+      }
+
       final verdict = DomFilter.evaluate(element, _config);
-      final rawText = (element.textContent ?? '').trim();
 
       if (!verdict.shouldTranslate) {
         skipped += 1;
@@ -417,20 +504,45 @@ Future<int> _scanPage({String trigger = 'auto'}) async {
       }
 
       final isSubtitle = DomFilter.isSubtitleNode(element);
-      final paragraphs = !isSubtitle && DomFilter.isXPostNode(element)
+      final langHint = (element.getAttribute('lang') ??
+              element.closest('[lang]')?.getAttribute('lang') ??
+              '')
+          .trim()
+          .toLowerCase();
+      final splitRaw = !isSubtitle && isXPost
           ? DomFilter.splitParagraphs(rawText)
           : <String>[rawText];
-      final effectiveParagraphs = paragraphs.length >= 2 ? paragraphs : <String>[rawText];
+      final effectiveParagraphs = splitRaw.length >= 2 ? splitRaw : <String>[rawText];
+
+      final batchIndices = <int>[];
+      var queuedForElement = 0;
+      for (final para in effectiveParagraphs) {
+        final skipPara = effectiveParagraphs.length >= 2 &&
+            (DomFilter.isLinkOnlyParagraph(para) ||
+                DomFilter.countTranslatableUnits(para, langHint: langHint) == 0 ||
+                DomFilter.isAlreadyChinese(para, langHint: langHint));
+        if (skipPara) {
+          batchIndices.add(-1);
+        } else {
+          batchIndices.add(batchedTexts.length);
+          batchedTexts.add(para);
+          queuedForElement += 1;
+        }
+      }
+
+      if (queuedForElement == 0) {
+        skipped += 1;
+        continue;
+      }
 
       BilinguaXLogger.info(
         'filter',
-        'QUEUE <${element.tagName.toLowerCase()}> (${verdict.wordCount}w, ${effectiveParagraphs.length}p) '
+        'QUEUE <${element.tagName.toLowerCase()}> (${verdict.wordCount}w, ${effectiveParagraphs.length}p, translate=$queuedForElement) '
             'text="${BilinguaXLogger.snippet(rawText)}"',
       );
       element.setAttribute(DomFilter.processedAttr, 'true');
-      final startIndex = batchedTexts.length;
-      batchedTexts.addAll(effectiveParagraphs);
-      queued.add((element, effectiveParagraphs, startIndex));
+      element.setAttribute(_origSigAttr, currentSig);
+      queued.add((element, effectiveParagraphs, batchIndices));
     }
 
     if (queued.isNotEmpty) {
@@ -439,28 +551,32 @@ Future<int> _scanPage({String trigger = 'auto'}) async {
       if (_contextInvalidated || translations == null) {
         for (final entry in queued) {
           entry.$1.removeAttribute(DomFilter.processedAttr);
+          entry.$1.removeAttribute(_origSigAttr);
         }
         failed = queued.length;
       } else {
         for (final entry in queued) {
           final element = entry.$1;
           final paragraphs = entry.$2;
-          final start = entry.$3;
-          final end = start + paragraphs.length;
-          final slice = end <= translations.length
-              ? translations.sublist(start, end)
-              : List<String?>.filled(paragraphs.length, null);
+          final indices = entry.$3;
+          final slice = indices
+              .map((idx) => idx >= 0 && idx < translations.length ? translations[idx] : null)
+              .toList();
 
           if (slice.any((item) => item != null && item.isNotEmpty)) {
             if (paragraphs.length >= 2) {
               _appendInterleavedTranslation(element, paragraphs, slice);
             } else {
-              _appendTranslation(element, slice.first!);
+              final firstZh = slice.firstWhere((item) => item != null && item.isNotEmpty, orElse: () => null);
+              if (firstZh != null) {
+                _appendTranslation(element, firstZh);
+              }
             }
             translatedNow += 1;
           } else {
             failed += 1;
             element.removeAttribute(DomFilter.processedAttr);
+            element.removeAttribute(_origSigAttr);
           }
         }
       }
@@ -485,7 +601,7 @@ Future<int> _scanPage({String trigger = 'auto'}) async {
     return _countInjectedNodes();
   } finally {
     _isScanning = false;
-    if (_rescanPending && _config.enabled && _isExtensionContextValid()) {
+    if (_rescanPending && _shouldAutoTranslate() && _isExtensionContextValid()) {
       _rescanPending = false;
       unawaited(_scanPage(trigger: 'queued'));
     }
@@ -517,7 +633,7 @@ Future<void> main() async {
         _handleContextInvalidated();
         return;
       }
-      if (!_config.enabled) return;
+      if (!_shouldAutoTranslate()) return;
       final site = DomFilter.detectSite(web.window.location.hostname);
       if (site == TargetSite.youtube) {
         _ytCaptionHook.attachAndSync(web.document);
@@ -530,11 +646,14 @@ Future<void> main() async {
   _config = await _loadConfig();
   if (_contextInvalidated) return;
 
+  final hostname = web.window.location.hostname;
+  _sitePolicy = _config.resolveDomainPolicy(hostname);
   BilinguaXLogger.enabled = _config.enableLogging;
   BilinguaXLogger.info(
     'content',
-    'Loaded config: enabled=${_config.enabled} provider=${_config.provider.id} '
+    'Loaded config: host=$hostname policy=${_sitePolicy.id} provider=${_config.provider.id} '
         'minWords=${_config.minWords} subtitleFontSize=${_config.subtitleFontSize}px '
+        'whitelist=${_config.whitelistDomains.length} blacklist=${_config.blacklistDomains.length} '
         'logging=${_config.enableLogging}',
   );
 
@@ -554,7 +673,13 @@ Future<void> main() async {
         _isTranslated = count > 0;
         sendResponse.callAsFunction(
           null,
-          {'ok': true, 'translated': _isTranslated, 'count': count}.jsify(),
+          {
+            'ok': true,
+            'translated': _isTranslated,
+            'count': count,
+            'policy': _sitePolicy.id,
+            'hostname': web.window.location.hostname,
+          }.jsify(),
         );
         return false.toJS;
       }
@@ -563,7 +688,7 @@ Future<void> main() async {
         final enabled = map['enableLogging'] == true;
         _config = _config.copyWith(enableLogging: enabled);
         BilinguaXLogger.enabled = enabled;
-        BilinguaXLogger.info('content', 'Diagnostic logging enabled.');
+        BilinguaXLogger.info('content', 'Diagnostic logging updated: $enabled');
         sendResponse.callAsFunction(null, {'ok': true}.jsify());
         return false.toJS;
       }
@@ -591,7 +716,9 @@ Future<void> main() async {
       }
 
       if (action == 'showOrigin') {
+        _stopWatchers();
         final cleared = _clearInjectedNodes();
+        _manualActive = false;
         _config = _config.copyWith(enabled: false);
         sendResponse.callAsFunction(
           null,
@@ -601,28 +728,95 @@ Future<void> main() async {
       }
 
       if (action == 'translate' || action == 'configUpdated') {
+        final prevPolicy = _sitePolicy;
         if (map['config'] is Map) {
           _config = BilinguaXConfig.fromMap(map['config'] as Map);
           BilinguaXLogger.enabled = _config.enableLogging;
         }
-        _clearInjectedNodes();
-        if (action == 'translate') {
-          _config = _config.copyWith(enabled: true);
-        }
+        _sitePolicy = _config.resolveDomainPolicy(web.window.location.hostname);
 
-        if (!_config.enabled) {
+        if (_sitePolicy == DomainPolicy.blacklisted) {
+          _stopWatchers();
+          _manualActive = false;
+          _clearInjectedNodes();
+          BilinguaXLogger.info('content', 'Domain blacklisted; translation blocked.');
           sendResponse.callAsFunction(
             null,
-            {'ok': true, 'translated': false, 'count': 0}.jsify(),
+            {
+              'ok': false,
+              'blocked': true,
+              'policy': _sitePolicy.id,
+              'translated': false,
+              'count': 0,
+              'error': 'Domain is blacklisted',
+            }.jsify(),
           );
           return false.toJS;
         }
 
-        _scanPage(trigger: 'popup:$action').then((count) {
+        if (action == 'configUpdated') {
+          if (_sitePolicy == DomainPolicy.whitelisted) {
+            _config = _config.copyWith(enabled: true);
+            _startWatchers();
+            if (prevPolicy != DomainPolicy.whitelisted || _countInjectedNodes() == 0) {
+              _scanPage(trigger: 'whitelist:updated').then((count) {
+                if (!_isExtensionContextValid()) return;
+                sendResponse.callAsFunction(
+                  null,
+                  {
+                    'ok': true,
+                    'policy': _sitePolicy.id,
+                    'translated': count > 0,
+                    'count': count,
+                  }.jsify(),
+                );
+              }).catchError((Object err) {
+                if (_isInvalidatedError(err)) {
+                  _handleContextInvalidated(err);
+                  return;
+                }
+                sendResponse.callAsFunction(
+                  null,
+                  {'ok': false, 'error': err.toString()}.jsify(),
+                );
+              });
+              return true.toJS;
+            }
+          } else if (prevPolicy == DomainPolicy.whitelisted) {
+            // Moved off whitelist -> stop auto-translating until user manually clicks Translate.
+            _stopWatchers();
+            _manualActive = false;
+            _clearInjectedNodes();
+          }
+          final count = _countInjectedNodes();
+          sendResponse.callAsFunction(
+            null,
+            {
+              'ok': true,
+              'policy': _sitePolicy.id,
+              'translated': count > 0,
+              'count': count,
+            }.jsify(),
+          );
+          return false.toJS;
+        }
+
+        // Manual Translate action (allowed on both whitelisted and other sites).
+        _clearInjectedNodes();
+        _manualActive = true;
+        _config = _config.copyWith(enabled: true);
+        _startWatchers();
+
+        _scanPage(trigger: 'popup:translate').then((count) {
           if (!_isExtensionContextValid()) return;
           sendResponse.callAsFunction(
             null,
-            {'ok': true, 'translated': count > 0, 'count': count}.jsify(),
+            {
+              'ok': true,
+              'policy': _sitePolicy.id,
+              'translated': count > 0,
+              'count': count,
+            }.jsify(),
           );
         }).catchError((Object err) {
           if (_isInvalidatedError(err)) {
@@ -642,9 +836,13 @@ Future<void> main() async {
     }).toJS,
   );
 
-  final body = web.document.body;
-  if (body != null) {
-    _watcher.start(body);
+  // Only whitelisted domains start translating automatically on page load.
+  if (_sitePolicy == DomainPolicy.whitelisted && _config.enabled) {
+    _startWatchers();
+    await _scanPage(trigger: 'initial:whitelist');
+  } else if (_sitePolicy == DomainPolicy.blacklisted) {
+    BilinguaXLogger.info('content', 'Domain "$hostname" is blacklisted; skipping all translation.');
+  } else {
+    BilinguaXLogger.info('content', 'Domain "$hostname" is in manual mode; waiting for user click.');
   }
-  await _scanPage(trigger: 'initial');
 }

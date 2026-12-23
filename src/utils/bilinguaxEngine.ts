@@ -14,6 +14,11 @@ export type NodeKind =
   | 'short_label'
   | 'custom_span';
 
+export type DomainPolicy = 'blacklisted' | 'whitelisted' | 'manual';
+
+export const DEFAULT_WHITELIST_DOMAINS = ['x.com', 'twitter.com', 'youtube.com'];
+export const DEFAULT_BLACKLIST_DOMAINS = ['mail.proton.me', 'mail.google.com'];
+
 export interface BilinguaXConfig {
   enabled: boolean;
   provider: TranslateProvider;
@@ -26,6 +31,8 @@ export interface BilinguaXConfig {
   translationOpacity: number;
   translationFontScale: number;
   showLanguageHint: boolean;
+  whitelistDomains: string[];
+  blacklistDomains: string[];
 }
 
 export const DEFAULT_CONFIG: BilinguaXConfig = {
@@ -40,7 +47,66 @@ export const DEFAULT_CONFIG: BilinguaXConfig = {
   translationOpacity: 88,
   translationFontScale: 94,
   showLanguageHint: false,
+  whitelistDomains: DEFAULT_WHITELIST_DOMAINS,
+  blacklistDomains: DEFAULT_BLACKLIST_DOMAINS,
 };
+
+/**
+ * Normalizes a domain rule or hostname into a bare lowercase domain.
+ * Mirrors Dart `BilinguaXConfig.normalizeDomain()`.
+ */
+export function normalizeDomain(raw: string): string {
+  let value = raw.trim().toLowerCase();
+  if (!value) return '';
+
+  value = value.replace(/^https?:\/\//, '');
+  value = value.split(/[/?#]/)[0] ?? '';
+  value = value.replace(/:\d+$/, '');
+  value = value.replace(/^\*\./, '');
+  value = value.replace(/^\.+|\.+$/g, '');
+
+  if (!value || /\s/.test(value)) return '';
+  return value;
+}
+
+/**
+ * Parses newline, comma, semicolon, or whitespace-separated domain entries.
+ */
+export function parseDomainList(rawText: string): string[] {
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const token of rawText.split(/[\s,;]+/)) {
+    const normalized = normalizeDomain(token);
+    if (normalized && !seen.has(normalized)) {
+      seen.add(normalized);
+      result.push(normalized);
+    }
+  }
+  return result;
+}
+
+export function matchesDomain(hostname: string, rule: string): boolean {
+  const host = normalizeDomain(hostname);
+  const pattern = normalizeDomain(rule);
+  if (!host || !pattern) return false;
+  return host === pattern || host.endsWith(`.${pattern}`);
+}
+
+/**
+ * Resolves effective domain policy: Blacklist > Whitelist > Manual.
+ */
+export function resolveDomainPolicy(
+  hostname: string,
+  config: Pick<BilinguaXConfig, 'whitelistDomains' | 'blacklistDomains'>,
+): DomainPolicy {
+  if (config.blacklistDomains.some((rule) => matchesDomain(hostname, rule))) {
+    return 'blacklisted';
+  }
+  if (config.whitelistDomains.some((rule) => matchesDomain(hostname, rule))) {
+    return 'whitelisted';
+  }
+  return 'manual';
+}
 
 export interface FilterCandidate {
   text: string;

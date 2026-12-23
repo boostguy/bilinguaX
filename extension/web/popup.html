@@ -10,11 +10,19 @@
     <main class="popup">
       <header class="popup-header">
         <h1>BilinguaX</h1>
-        <label class="switch">
-          <input id="enabledToggle" type="checkbox" checked />
-          <span>Auto</span>
-        </label>
+        <span id="policyBadge" class="badge badge-manual">Manual</span>
       </header>
+
+      <section id="siteCard" class="site-card">
+        <div class="site-row">
+          <span class="site-label">Current site</span>
+          <span id="siteHost" class="site-host mono">—</span>
+        </div>
+        <div class="site-actions">
+          <button id="whitelistBtn" type="button" class="chip-btn">Whitelist</button>
+          <button id="blacklistBtn" type="button" class="chip-btn">Blacklist</button>
+        </div>
+      </section>
 
       <section class="field">
         <label for="providerSelect">Translate API</label>
@@ -44,6 +52,21 @@
         <label><input id="skipUiCheck" type="checkbox" checked /> Exclude UI components</label>
         <label class="divider-check"><input id="loggingCheck" type="checkbox" /> Enable diagnostic logging</label>
       </section>
+
+      <details class="rules-panel">
+        <summary>Domain lists</summary>
+        <div class="rules-body">
+          <label class="field">
+            <span>Whitelist (auto-translate)</span>
+            <textarea id="whitelistInput" rows="3" placeholder="x.com&#10;youtube.com"></textarea>
+          </label>
+          <label class="field">
+            <span>Blacklist (never translate)</span>
+            <textarea id="blacklistInput" rows="3" placeholder="mail.google.com&#10;mail.proton.me"></textarea>
+          </label>
+          <button id="saveRulesBtn" type="button" class="secondary save-rules-btn">Save domain lists</button>
+        </div>
+      </details>
 
       <button id="actionButton" class="primary">Translate</button>
       <p id="statusText" class="status"></p>

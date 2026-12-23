@@ -56,6 +56,8 @@ class DomFilter {
     'div.text-lead[dir="auto"]',
     'div.text-body.letterforms-chirp[dir="auto"]',
     'div.text-body[dir="auto"][lang]',
+    'div.text-body.wrap-anywhere[dir="auto"]',
+    '[data-testid="birdwatchPivot"] div[dir="auto"]',
     'article[data-testid="tweet"] div[lang]',
     'div[dir="auto"][lang]',
     '[data-testid="twitterArticleReadView"] p',
@@ -117,6 +119,10 @@ class DomFilter {
   }
 
   static final RegExp _blankLineSplitPattern = RegExp(r'\n[ \t\u00a0]*\n+');
+  static final RegExp _urlOrDomainTokenPattern = RegExp(
+    r'^(?:https?://\S+|(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/\S*)?…?|[\u2026.,;:!?]+)$',
+    caseSensitive: false,
+  );
 
   /// Splits multi-paragraph posts separated by blank lines into clean paragraphs.
   static List<String> splitParagraphs(String rawText) {
@@ -127,6 +133,42 @@ class DomFilter {
         .map((part) => part.trim())
         .where((part) => part.isNotEmpty)
         .toList();
+  }
+
+  /// Returns true when a paragraph contains only URLs or bare domain links
+  /// (such as Community Note source citations).
+  static bool isLinkOnlyParagraph(String rawText) {
+    final tokens = rawText
+        .split(RegExp(r'\s+'))
+        .map((t) => t.trim())
+        .where((t) => t.isNotEmpty)
+        .toList();
+    if (tokens.isEmpty) return true;
+    return tokens.every(_urlOrDomainTokenPattern.hasMatch);
+  }
+
+  /// Reads element text while omitting inline `<button>` labels (e.g. X "Show more")
+  /// so UI action buttons are never sent to translation APIs.
+  static String readCleanText(web.Element element) {
+    if (!isXPostNode(element) || element.querySelector('button') == null) {
+      return (element.textContent ?? '').trim();
+    }
+    final buf = StringBuffer();
+    void walk(web.Node node) {
+      final children = node.childNodes;
+      for (var i = 0; i < children.length; i++) {
+        final child = children.item(i);
+        if (child == null) continue;
+        if (child.nodeType == web.Node.TEXT_NODE) {
+          buf.write(child.textContent ?? '');
+        } else if (child.nodeType == web.Node.ELEMENT_NODE && child is web.Element) {
+          if (child.tagName.toUpperCase() == 'BUTTON') continue;
+          walk(child);
+        }
+      }
+    }
+    walk(element);
+    return buf.toString().trim();
   }
 
   /// Counts meaningful translatable word units across English, Spanish, French,
@@ -188,6 +230,8 @@ class DomFilter {
         element.matches('div.text-lead[dir="auto"]') ||
         element.matches('div.text-body.letterforms-chirp[dir="auto"]') ||
         element.matches('div.text-body[dir="auto"][lang]') ||
+        element.matches('div.text-body.wrap-anywhere[dir="auto"]') ||
+        element.matches('[data-testid="birdwatchPivot"] div[dir="auto"]') ||
         element.matches('article[data-testid="tweet"] div[lang]') ||
         element.matches('div[dir="auto"][lang]');
   }
@@ -302,7 +346,7 @@ class DomFilter {
       return const FilterVerdict(shouldTranslate: false, wordCount: 0, reason: 'Already translated');
     }
 
-    final text = (element.textContent ?? '').trim();
+    final text = readCleanText(element);
     final langHint = (element.getAttribute('lang') ??
             element.closest('[lang]')?.getAttribute('lang') ??
             '')

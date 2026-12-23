@@ -4,17 +4,17 @@
 
 body {
   margin: 0;
-  width: 320px;
+  width: 340px;
   font-family: "Plus Jakarta Sans", "Noto Sans TC", system-ui, sans-serif;
   background: #f8fafc;
   color: #0f172a;
 }
 
 .popup {
-  padding: 16px;
+  padding: 14px 16px 16px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
 .popup-header {
@@ -32,10 +32,108 @@ h1 {
   letter-spacing: -0.02em;
 }
 
+.badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+}
+
+.badge-whitelisted {
+  color: #166534;
+  background: #dcfce7;
+  border-color: #bbf7d0;
+}
+
+.badge-blacklisted {
+  color: #991b1b;
+  background: #fee2e2;
+  border-color: #fecaca;
+}
+
+.badge-manual {
+  color: #334155;
+  background: #e2e8f0;
+  border-color: #cbd5e1;
+}
+
+.site-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.site-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.site-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: #64748b;
+  flex-shrink: 0;
+}
+
+.site-host {
+  font-size: 12px;
+  font-weight: 600;
+  color: #0f172a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.site-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.chip-btn {
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.chip-btn:hover:not(:disabled) {
+  background: #f1f5f9;
+}
+
+.chip-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.chip-btn.active-whitelist {
+  border-color: #16a34a;
+  background: #dcfce7;
+  color: #166534;
+}
+
+.chip-btn.active-blacklist {
+  border-color: #dc2626;
+  background: #fee2e2;
+  color: #991b1b;
+}
+
 .field {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
   font-size: 12px;
   font-weight: 500;
   color: #334155;
@@ -53,30 +151,42 @@ h1 {
   color: #1d4ed8;
 }
 
+.site-host.mono {
+  color: #0f172a;
+}
+
 select,
-input[type="range"] {
+input[type="range"],
+textarea {
   width: 100%;
 }
 
-select {
-  padding: 8px 10px;
+select,
+textarea {
+  padding: 7px 10px;
   border: 1px solid #cbd5e1;
   border-radius: 6px;
   background: #ffffff;
-  font-size: 13px;
+  font-size: 12px;
   color: #0f172a;
+}
+
+textarea {
+  font-family: "JetBrains Mono", monospace;
+  resize: vertical;
+  line-height: 1.45;
+  min-height: 54px;
 }
 
 .checks {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 7px;
   font-size: 13px;
   color: #334155;
 }
 
-.checks label,
-.switch {
+.checks label {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -84,11 +194,38 @@ select {
 }
 
 .divider-check {
-  padding-top: 8px;
-  margin-top: 2px;
+  padding-top: 7px;
+  margin-top: 1px;
   border-top: 1px solid #e2e8f0;
   font-size: 12px;
   color: #475569;
+}
+
+.rules-panel {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #ffffff;
+  padding: 8px 10px;
+}
+
+.rules-panel summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: #334155;
+  user-select: none;
+}
+
+.rules-body {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.save-rules-btn {
+  padding: 7px 10px;
+  font-size: 12px;
 }
 
 .primary,
@@ -108,7 +245,7 @@ select {
   color: #ffffff;
 }
 
-.primary:hover {
+.primary:hover:not(:disabled) {
   background: #1e40af;
 }
 
@@ -118,14 +255,20 @@ select {
   color: #0f172a;
 }
 
-.secondary:hover {
+.secondary:hover:not(:disabled) {
   background: #f1f5f9;
 }
 
 .primary:disabled,
 .secondary:disabled {
-  opacity: 0.65;
-  cursor: wait;
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.primary.blocked {
+  border-color: #dc2626;
+  background: #fef2f2;
+  color: #991b1b;
 }
 
 .status {

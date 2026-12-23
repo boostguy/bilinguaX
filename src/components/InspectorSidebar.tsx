@@ -1,6 +1,7 @@
 import { RotateCcw, X } from 'lucide-react';
 import {
   DEFAULT_CONFIG,
+  parseDomainList,
   type BilinguaXConfig,
   type TranslateProvider,
 } from '../utils/bilinguaxEngine';
@@ -242,6 +243,36 @@ export function InspectorSidebar({
             className="h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-slate-200 accent-blue-700"
           />
         </div>
+      </fieldset>
+
+      {/* Domain Rules */}
+      <fieldset className="flex flex-col gap-2 border-t border-slate-100 pt-3">
+        <legend className="mb-0.5 text-xs font-semibold text-slate-700">Domain Rules</legend>
+        <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-600">
+          <span>Whitelist (auto-translate)</span>
+          <textarea
+            rows={2}
+            defaultValue={config.whitelistDomains.join('\n')}
+            key={`wl-${config.whitelistDomains.join(',')}`}
+            onBlur={(e) => update('whitelistDomains', parseDomainList(e.target.value))}
+            placeholder="x.com&#10;youtube.com"
+            className="w-full rounded-md border border-slate-200 bg-slate-50 px-2 py-1.5 font-mono text-[11px] text-slate-800 focus:border-blue-500 focus:bg-white focus:outline-none"
+          />
+        </label>
+        <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-600">
+          <span>Blacklist (never translate)</span>
+          <textarea
+            rows={2}
+            defaultValue={config.blacklistDomains.join('\n')}
+            key={`bl-${config.blacklistDomains.join(',')}`}
+            onBlur={(e) => update('blacklistDomains', parseDomainList(e.target.value))}
+            placeholder="mail.google.com&#10;mail.proton.me"
+            className="w-full rounded-md border border-slate-200 bg-slate-50 px-2 py-1.5 font-mono text-[11px] text-slate-800 focus:border-blue-500 focus:bg-white focus:outline-none"
+          />
+        </label>
+        <span className="text-[11px] text-slate-400">
+          Other sites wait for manual Translate click.
+        </span>
       </fieldset>
     </aside>
   );

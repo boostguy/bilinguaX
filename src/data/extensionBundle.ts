@@ -38,6 +38,9 @@ export function buildCustomizedConfigDart(base: string, config: BilinguaXConfig)
   const opacity = (config.translationOpacity / 100).toFixed(2);
   const scale = (config.translationFontScale / 100).toFixed(2);
 
+  const formatDartList = (items: string[]) =>
+    items.map((item) => `'${item.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`).join(',\n    ');
+
   return base
     .replace('this.enabled = true,', `this.enabled = ${config.enabled},`)
     .replace('this.provider = TranslateProvider.google,', `this.provider = ${providerEnum},`)
@@ -59,7 +62,15 @@ export function buildCustomizedConfigDart(base: string, config: BilinguaXConfig)
       `this.subtitleFontSize = ${config.subtitleFontSize},`,
     )
     .replace('this.translationOpacity = 0.88,', `this.translationOpacity = ${opacity},`)
-    .replace('this.translationFontScale = 0.94,', `this.translationFontScale = ${scale},`);
+    .replace('this.translationFontScale = 0.94,', `this.translationFontScale = ${scale},`)
+    .replace(
+      /static const List<String> defaultWhitelistDomains = \[[\s\S]*?\];/,
+      `static const List<String> defaultWhitelistDomains = [\n    ${formatDartList(config.whitelistDomains)},\n  ];`,
+    )
+    .replace(
+      /static const List<String> defaultBlacklistDomains = \[[\s\S]*?\];/,
+      `static const List<String> defaultBlacklistDomains = [\n    ${formatDartList(config.blacklistDomains)},\n  ];`,
+    );
 }
 
 export function getExtensionFiles(config?: BilinguaXConfig): ExtensionFileEntry[] {

@@ -19,13 +19,24 @@ external JSPromise<JSArray<JSObject>> _tabsQuery(JSAny? queryInfo);
 @JS('chrome.tabs.sendMessage')
 external JSPromise<JSAny?> _tabsSendMessage(int tabId, JSAny? message);
 
-Future<int?> _getActiveTabId() async {
+class _ActiveTabInfo {
+  const _ActiveTabInfo({required this.id, required this.hostname});
+  final int id;
+  final String hostname;
+}
+
+Future<_ActiveTabInfo?> _getActiveTab() async {
   try {
     final tabs = (await _tabsQuery({'active': true, 'currentWindow': true}.jsify()).toDart).toDart;
     if (tabs.isNotEmpty) {
       final tabMap = tabs.first.dartify();
       if (tabMap is Map && tabMap['id'] is int) {
-        return tabMap['id'] as int;
+        final rawUrl = tabMap['url'] is String ? tabMap['url'] as String : '';
+        var host = '';
+        if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) {
+          host = BilinguaXConfig.normalizeDomain(rawUrl);
+        }
+        return _ActiveTabInfo(id: tabMap['id'] as int, hostname: host);
       }
     }
   } catch (err) {
@@ -35,7 +46,10 @@ Future<int?> _getActiveTabId() async {
 }
 
 Future<void> main() async {
-  final enabledToggle = web.document.getElementById('enabledToggle') as web.HTMLInputElement;
+  final policyBadge = web.document.getElementById('policyBadge') as web.HTMLElement;
+  final siteHostEl = web.document.getElementById('siteHost') as web.HTMLElement;
+  final whitelistBtn = web.document.getElementById('whitelistBtn') as web.HTMLButtonElement;
+  final blacklistBtn = web.document.getElementById('blacklistBtn') as web.HTMLButtonElement;
   final providerSelect = web.document.getElementById('providerSelect') as web.HTMLSelectElement;
   final minWordsInput = web.document.getElementById('minWordsInput') as web.HTMLInputElement;
   final minWordsValue = web.document.getElementById('minWordsValue') as web.HTMLElement;
@@ -43,13 +57,71 @@ Future<void> main() async {
   final subtitleSizeValue = web.document.getElementById('subtitleSizeValue') as web.HTMLElement;
   final skipUiCheck = web.document.getElementById('skipUiCheck') as web.HTMLInputElement;
   final loggingCheck = web.document.getElementById('loggingCheck') as web.HTMLInputElement;
+  final whitelistInput = web.document.getElementById('whitelistInput') as web.HTMLTextAreaElement;
+  final blacklistInput = web.document.getElementById('blacklistInput') as web.HTMLTextAreaElement;
+  final saveRulesBtn = web.document.getElementById('saveRulesBtn') as web.HTMLButtonElement;
   final actionButton = web.document.getElementById('actionButton') as web.HTMLButtonElement;
   final statusText = web.document.getElementById('statusText') as web.HTMLElement;
 
   var isTranslated = false;
+  var currentHost = '';
+  int? activeTabId;
+  var config = const BilinguaXConfig();
+
+  BilinguaXConfig readFormConfig() {
+    return config.copyWith(
+      provider: TranslateProvider.fromId(providerSelect.value),
+      minWords: int.tryParse(minWordsInput.value) ?? 5,
+      skipUiComponents: skipUiCheck.checked,
+      enableLogging: loggingCheck.checked,
+      subtitleFontSize: int.tryParse(subtitleSizeInput.value) ?? 24,
+      whitelistDomains: BilinguaXConfig.parseDomainList(whitelistInput.value),
+      blacklistDomains: BilinguaXConfig.parseDomainList(blacklistInput.value),
+    );
+  }
+
+  DomainPolicy currentPolicy() {
+    if (currentHost.isEmpty) return DomainPolicy.manual;
+    return config.resolveDomainPolicy(currentHost);
+  }
+
+  void syncPolicyUi() {
+    final policy = currentPolicy();
+    siteHostEl.textContent = currentHost.isNotEmpty ? currentHost : 'Unsupported tab';
+    whitelistBtn.disabled = currentHost.isEmpty;
+    blacklistBtn.disabled = currentHost.isEmpty;
+
+    whitelistBtn.className = policy == DomainPolicy.whitelisted
+        ? 'chip-btn active-whitelist'
+        : 'chip-btn';
+    blacklistBtn.className = policy == DomainPolicy.blacklisted
+        ? 'chip-btn active-blacklist'
+        : 'chip-btn';
+
+    switch (policy) {
+      case DomainPolicy.whitelisted:
+        policyBadge.textContent = 'Whitelisted';
+        policyBadge.className = 'badge badge-whitelisted';
+      case DomainPolicy.blacklisted:
+        policyBadge.textContent = 'Blacklisted';
+        policyBadge.className = 'badge badge-blacklisted';
+      case DomainPolicy.manual:
+        policyBadge.textContent = 'Manual';
+        policyBadge.className = 'badge badge-manual';
+    }
+  }
 
   void setButtonState(bool translated) {
     isTranslated = translated;
+    final policy = currentPolicy();
+    if (policy == DomainPolicy.blacklisted) {
+      actionButton.textContent = 'Blocked (Blacklisted)';
+      actionButton.className = 'primary blocked';
+      actionButton.disabled = true;
+      return;
+    }
+
+    actionButton.disabled = false;
     if (translated) {
       actionButton.textContent = 'Show Origin';
       actionButton.className = 'secondary';
@@ -59,61 +131,154 @@ Future<void> main() async {
     }
   }
 
-  BilinguaXConfig readFormConfig({required bool enabled}) {
-    return BilinguaXConfig(
-      enabled: enabled,
-      provider: TranslateProvider.fromId(providerSelect.value),
-      minWords: int.tryParse(minWordsInput.value) ?? 5,
-      skipUiComponents: skipUiCheck.checked,
-      enableLogging: loggingCheck.checked,
-      subtitleFontSize: int.tryParse(subtitleSizeInput.value) ?? 24,
-    );
+  void applyConfigToForm(BilinguaXConfig next) {
+    config = next;
+    providerSelect.value = config.provider.id;
+    minWordsInput.value = config.minWords.toString();
+    minWordsValue.textContent = '${config.minWords} words';
+    subtitleSizeInput.value = config.subtitleFontSize.toString();
+    subtitleSizeValue.textContent = '${config.subtitleFontSize}px';
+    skipUiCheck.checked = config.skipUiComponents;
+    loggingCheck.checked = config.enableLogging;
+    whitelistInput.value = config.whitelistDomains.join('\n');
+    blacklistInput.value = config.blacklistDomains.join('\n');
+    syncPolicyUi();
+    setButtonState(isTranslated);
   }
 
   final stored = await _storageGet(const BilinguaXConfig().toMap().jsify()).toDart;
   final raw = stored?.dartify();
-  final config = raw is Map ? BilinguaXConfig.fromMap(raw) : const BilinguaXConfig();
+  final loaded = raw is Map ? BilinguaXConfig.fromMap(raw) : const BilinguaXConfig();
 
-  BilinguaXLogger.enabled = config.enableLogging;
-  BilinguaXLogger.info(
-    'popup',
-    'Opened popup: provider=${config.provider.id} minWords=${config.minWords} '
-        'subtitleFontSize=${config.subtitleFontSize}px auto=${config.enabled} logging=${config.enableLogging}',
-  );
+  BilinguaXLogger.enabled = loaded.enableLogging;
+  applyConfigToForm(loaded);
 
-  enabledToggle.checked = config.enabled;
-  providerSelect.value = config.provider.id;
-  minWordsInput.value = config.minWords.toString();
-  minWordsValue.textContent = '${config.minWords} words';
-  subtitleSizeInput.value = config.subtitleFontSize.toString();
-  subtitleSizeValue.textContent = '${config.subtitleFontSize}px';
-  skipUiCheck.checked = config.skipUiComponents;
-  loggingCheck.checked = config.enableLogging;
+  final tab = await _getActiveTab();
+  if (tab != null) {
+    activeTabId = tab.id;
+    currentHost = tab.hostname;
+    syncPolicyUi();
+    setButtonState(false);
 
-  setButtonState(false);
-
-  // Sync button state with the active tab if it already has injected translations.
-  final initialTabId = await _getActiveTabId();
-  if (initialTabId != null) {
-    try {
-      final statusRes = await _tabsSendMessage(
-        initialTabId,
-        {'action': 'getStatus'}.jsify(),
-      ).toDart;
-      final statusMap = statusRes?.dartify();
-      if (statusMap is Map && statusMap['ok'] == true) {
-        final alreadyTranslated = statusMap['translated'] == true;
-        final count = statusMap['count'] is int ? statusMap['count'] as int : 0;
-        setButtonState(alreadyTranslated);
-        if (alreadyTranslated) {
-          statusText.textContent = '$count blocks translated on this tab.';
+    if (currentPolicy() == DomainPolicy.blacklisted) {
+      statusText.textContent = 'Translation disabled on this domain.';
+    } else {
+      try {
+        final statusRes = await _tabsSendMessage(
+          tab.id,
+          {'action': 'getStatus'}.jsify(),
+        ).toDart;
+        final statusMap = statusRes?.dartify();
+        if (statusMap is Map && statusMap['ok'] == true) {
+          if (currentHost.isEmpty && statusMap['hostname'] is String) {
+            currentHost = BilinguaXConfig.normalizeDomain(statusMap['hostname'] as String);
+            syncPolicyUi();
+          }
+          final alreadyTranslated = statusMap['translated'] == true;
+          final count = statusMap['count'] is int ? statusMap['count'] as int : 0;
+          setButtonState(alreadyTranslated);
+          if (alreadyTranslated) {
+            statusText.textContent = '$count blocks translated on this tab.';
+          } else if (currentPolicy() == DomainPolicy.manual) {
+            statusText.textContent = 'Click Translate when you want to translate this site.';
+          }
+          BilinguaXLogger.info(
+            'popup',
+            'Active tab status: host=$currentHost policy=${currentPolicy().id} translated=$alreadyTranslated count=$count',
+          );
         }
-        BilinguaXLogger.info('popup', 'Active tab status: translated=$alreadyTranslated count=$count');
+      } catch (err) {
+        BilinguaXLogger.warn('popup', 'Could not read active tab status: $err');
       }
-    } catch (err) {
-      BilinguaXLogger.warn('popup', 'Could not read active tab status: $err');
     }
   }
+
+  Future<void> persistAndNotifyConfig(BilinguaXConfig next, {String? message}) async {
+    applyConfigToForm(next);
+    BilinguaXLogger.enabled = next.enableLogging;
+    await _storageSet(next.toMap().jsify()).toDart;
+
+    if (activeTabId != null) {
+      try {
+        final res = await _tabsSendMessage(
+          activeTabId,
+          {'action': 'configUpdated', 'config': next.toMap()}.jsify(),
+        ).toDart;
+        final map = res?.dartify();
+        if (map is Map && map['ok'] == true) {
+          final translated = map['translated'] == true;
+          setButtonState(translated);
+        }
+      } catch (_) {
+        // Tab may be a restricted chrome:// page or need a refresh.
+      }
+    }
+
+    if (message != null) {
+      statusText.textContent = message;
+    }
+  }
+
+  Future<void> toggleCurrentSite(DomainPolicy target) async {
+    if (currentHost.isEmpty) return;
+    final current = currentPolicy();
+
+    final nextWhitelist = List<String>.from(config.whitelistDomains)
+      ..removeWhere((rule) => BilinguaXConfig.matchesDomain(currentHost, rule));
+    final nextBlacklist = List<String>.from(config.blacklistDomains)
+      ..removeWhere((rule) => BilinguaXConfig.matchesDomain(currentHost, rule));
+
+    String msg;
+    if (target == DomainPolicy.whitelisted) {
+      if (current == DomainPolicy.whitelisted) {
+        msg = '$currentHost moved to manual translate.';
+      } else {
+        nextWhitelist.add(currentHost);
+        msg = '$currentHost whitelisted (auto-translate).';
+      }
+    } else {
+      if (current == DomainPolicy.blacklisted) {
+        msg = '$currentHost removed from blacklist.';
+      } else {
+        nextBlacklist.add(currentHost);
+        msg = '$currentHost blacklisted (never translate).';
+      }
+    }
+
+    final next = readFormConfig().copyWith(
+      whitelistDomains: nextWhitelist,
+      blacklistDomains: nextBlacklist,
+    );
+    await persistAndNotifyConfig(next, message: msg);
+  }
+
+  whitelistBtn.addEventListener(
+    'click',
+    ((web.Event _event) {
+      unawaited(toggleCurrentSite(DomainPolicy.whitelisted));
+    }).toJS,
+  );
+
+  blacklistBtn.addEventListener(
+    'click',
+    ((web.Event _event) {
+      unawaited(toggleCurrentSite(DomainPolicy.blacklisted));
+    }).toJS,
+  );
+
+  saveRulesBtn.addEventListener(
+    'click',
+    ((web.Event _event) {
+      final next = readFormConfig();
+      unawaited(
+        persistAndNotifyConfig(
+          next,
+          message:
+              'Saved (${next.whitelistDomains.length} whitelist, ${next.blacklistDomains.length} blacklist).',
+        ),
+      );
+    }).toJS,
+  );
 
   minWordsInput.addEventListener(
     'input',
@@ -131,12 +296,12 @@ Future<void> main() async {
 
   Future<void> syncSubtitleSize() async {
     final size = int.tryParse(subtitleSizeInput.value) ?? 24;
-    await _storageSet(readFormConfig(enabled: enabledToggle.checked).toMap().jsify()).toDart;
-    final tabId = await _getActiveTabId();
-    if (tabId != null) {
+    config = readFormConfig().copyWith(subtitleFontSize: size);
+    await _storageSet(config.toMap().jsify()).toDart;
+    if (activeTabId != null) {
       try {
         await _tabsSendMessage(
-          tabId,
+          activeTabId,
           {'action': 'setSubtitleSize', 'subtitleFontSize': size}.jsify(),
         ).toDart;
       } catch (_) {
@@ -156,25 +321,25 @@ Future<void> main() async {
   Future<void> syncLoggingFlag() async {
     final enabled = loggingCheck.checked;
     BilinguaXLogger.enabled = enabled;
-    await _storageSet(readFormConfig(enabled: enabledToggle.checked).toMap().jsify()).toDart;
+    config = readFormConfig().copyWith(enableLogging: enabled);
+    await _storageSet(config.toMap().jsify()).toDart;
     try {
       await _runtimeSendMessage({'action': 'setLogging', 'enableLogging': enabled}.jsify()).toDart;
     } catch (_) {
       // Background worker may wake on next message.
     }
-    final tabId = await _getActiveTabId();
-    if (tabId != null) {
+    if (activeTabId != null) {
       try {
         await _tabsSendMessage(
-          tabId,
+          activeTabId,
           {'action': 'setLogging', 'enableLogging': enabled}.jsify(),
         ).toDart;
       } catch (_) {
-        // Ignore restricted browser tabs without content script.
+        // Ignore restricted browser tabs.
       }
     }
     statusText.textContent = enabled ? 'Diagnostic logging enabled.' : 'Diagnostic logging disabled.';
-    BilinguaXLogger.info('popup', 'Diagnostic logging turned on.');
+    BilinguaXLogger.info('popup', 'Diagnostic logging updated: $enabled');
   }
 
   loggingCheck.addEventListener(
@@ -185,9 +350,15 @@ Future<void> main() async {
   );
 
   Future<void> toggleTranslateOrOrigin() async {
+    if (currentPolicy() == DomainPolicy.blacklisted) {
+      statusText.textContent = 'Domain is blacklisted; translation disabled.';
+      setButtonState(false);
+      return;
+    }
+
     actionButton.disabled = true;
     try {
-      final tabId = await _getActiveTabId();
+      final tabId = activeTabId ?? (await _getActiveTab())?.id;
       if (tabId == null) {
         statusText.textContent = 'No active tab found.';
         return;
@@ -210,9 +381,17 @@ Future<void> main() async {
         return;
       }
 
-      final updated = readFormConfig(enabled: enabledToggle.checked);
+      final updated = readFormConfig();
+      config = updated;
       BilinguaXLogger.enabled = updated.enableLogging;
       await _storageSet(updated.toMap().jsify()).toDart;
+      syncPolicyUi();
+
+      if (currentPolicy() == DomainPolicy.blacklisted) {
+        setButtonState(false);
+        statusText.textContent = 'Domain is blacklisted; translation disabled.';
+        return;
+      }
 
       try {
         await _runtimeSendMessage(
@@ -240,6 +419,9 @@ Future<void> main() async {
             ? 'Translated $count blocks.'
             : 'No eligible text found.';
         BilinguaXLogger.info('popup', 'Translate completed: count=$count');
+      } else if (map is Map && map['blocked'] == true) {
+        setButtonState(false);
+        statusText.textContent = 'Domain is blacklisted; translation disabled.';
       } else {
         final err = map is Map ? map['error'] : 'Unknown response';
         statusText.textContent = 'Translation failed: $err';
@@ -256,7 +438,9 @@ Future<void> main() async {
       }
       BilinguaXLogger.error('popup', 'Action button failed', err);
     } finally {
-      actionButton.disabled = false;
+      if (currentPolicy() != DomainPolicy.blacklisted) {
+        actionButton.disabled = false;
+      }
     }
   }
 
