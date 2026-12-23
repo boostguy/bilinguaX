@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  BATCH_DELIMITER,
   DEFAULT_CONFIG,
+  chunkTextsForBatch,
   countEnglishWords,
   evaluateNode,
   isPredominantlyCjk,
+  splitBatchTranslation,
   summarizeDecisions,
 } from './bilinguaxEngine';
 
@@ -53,6 +56,7 @@ test('evaluateNode enforces configurable minWords for short spans and divs', () 
   );
   assert.equal(allowedWithLowerMin.shouldTranslate, true);
   assert.equal(allowedWithLowerMin.category, 'translated');
+  assert.equal(allowedWithLowerMin.reason, 'Append <div> (3 words)');
 });
 
 test('evaluateNode allows short video subtitles when allowShortSubtitles is enabled', () => {
@@ -70,13 +74,12 @@ test('evaluateNode allows short video subtitles when allowShortSubtitles is enab
   assert.equal(subSkipped.category, 'skipped_short');
 });
 
-test('evaluateNode respects scope toggles and disabled state', () => {
-  const postOff = evaluateNode(
+test('evaluateNode respects disabled state and always translates core X posts', () => {
+  const xPost = evaluateNode(
     { text: 'This is a long enough English post for translation.', tagName: 'div', kind: 'x_post', insideMainContent: true },
-    { ...DEFAULT_CONFIG, translateXPosts: false },
+    DEFAULT_CONFIG,
   );
-  assert.equal(postOff.shouldTranslate, false);
-  assert.equal(postOff.category, 'skipped_scope');
+  assert.equal(xPost.shouldTranslate, true);
 
   const paused = evaluateNode(
     { text: 'This is a long enough English post for translation.', tagName: 'div', kind: 'x_post', insideMainContent: true },
@@ -84,6 +87,21 @@ test('evaluateNode respects scope toggles and disabled state', () => {
   );
   assert.equal(paused.shouldTranslate, false);
   assert.equal(paused.category, 'disabled');
+});
+
+test('chunkTextsForBatch bounds batches by maxItems and maxChars', () => {
+  const byItems = chunkTextsForBatch(['one', 'two', 'three', 'four', 'five'], 2, 100);
+  assert.deepEqual(byItems, [['one', 'two'], ['three', 'four'], ['five']]);
+
+  const byChars = chunkTextsForBatch(['abcdefghij', 'klmnopqrst', 'uvwx'], 10, 22);
+  assert.deepEqual(byChars, [['abcdefghij'], ['klmnopqrst'], ['uvwx']]);
+});
+
+test('splitBatchTranslation aligns matched segments and rejects mismatched counts', () => {
+  const joined = ['第一段翻譯', '第二段翻譯', '第三段翻譯'].join(BATCH_DELIMITER);
+  assert.deepEqual(splitBatchTranslation(joined, 3), ['第一段翻譯', '第二段翻譯', '第三段翻譯']);
+  assert.equal(splitBatchTranslation('只有一段', 2), null);
+  assert.equal(splitBatchTranslation(['甲', ''].join(BATCH_DELIMITER), 2), null);
 });
 
 test('summarizeDecisions counts categories accurately', () => {

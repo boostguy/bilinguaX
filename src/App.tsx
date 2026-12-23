@@ -160,7 +160,7 @@ export default function App() {
                     </h1>
                     <p className="mt-1 text-sm text-slate-600">
                       Appends Traditional Chinese via {config.provider === 'google' ? 'Google Translate' : 'Bing Translator'} in{' '}
-                      <code className="font-mono text-xs text-slate-800">&lt;{config.appendTag}&gt;</code> without replacing English.
+                      <code className="font-mono text-xs text-slate-800">&lt;div&gt;</code> without replacing English.
                     </p>
                   </div>
 

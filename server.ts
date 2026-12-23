@@ -8,6 +8,9 @@ const __dirname = path.dirname(__filename);
 
 type Provider = 'google' | 'bing';
 
+const BATCH_DELIMITER = '\n\n⸻\n\n';
+const BATCH_SPLIT_PATTERN = /\s*⸻\s*/;
+
 interface BingTokenCache {
   token: string;
   expiresAt: number;
@@ -54,6 +57,23 @@ async function translateWithGoogle(text: string): Promise<string> {
   return joined;
 }
 
+async function translateBatchWithGoogle(texts: string[]): Promise<string[]> {
+  if (texts.length === 0) return [];
+  if (texts.length === 1) return [await translateWithGoogle(texts[0])];
+
+  const joined = await translateWithGoogle(texts.join(BATCH_DELIMITER));
+  const parts = joined.split(BATCH_SPLIT_PATTERN).map((part) => part.trim());
+  if (parts.length === texts.length && parts.every((part) => part.length > 0)) {
+    return parts;
+  }
+
+  const results: string[] = [];
+  for (const item of texts) {
+    results.push(await translateWithGoogle(item));
+  }
+  return results;
+}
+
 async function getBingAuthToken(): Promise<string> {
   const now = Date.now();
   if (bingTokenCache && bingTokenCache.expiresAt > now) {
@@ -76,7 +96,8 @@ async function getBingAuthToken(): Promise<string> {
   return token;
 }
 
-async function translateWithBing(text: string): Promise<string> {
+async function translateBatchWithBing(texts: string[]): Promise<string[]> {
+  if (texts.length === 0) return [];
   const token = await getBingAuthToken();
   const url = 'https://api-edge.cognitive.microsofttranslator.com/translate?from=en&to=zh-Hant&api-version=3.0';
   const res = await fetchWithTimeout(url, {
@@ -85,7 +106,7 @@ async function translateWithBing(text: string): Promise<string> {
       Authorization: `Bearer ${token}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify([{ Text: text }]),
+    body: JSON.stringify(texts.map((text) => ({ Text: text }))),
   });
   if (!res.ok) {
     if (res.status === 401) {
@@ -94,11 +115,16 @@ async function translateWithBing(text: string): Promise<string> {
     throw new Error(`Bing Translator HTTP ${res.status}`);
   }
   const data = (await res.json()) as Array<{ translations?: Array<{ text?: string }> }>;
-  const translated = data?.[0]?.translations?.[0]?.text?.trim();
-  if (!translated) {
-    throw new Error('Empty Bing translation response');
+  if (!Array.isArray(data) || data.length !== texts.length) {
+    throw new Error('Unexpected Bing batch response');
   }
-  return translated;
+  return data.map((entry) => {
+    const translated = entry?.translations?.[0]?.text?.trim();
+    if (!translated) {
+      throw new Error('Empty Bing translation item');
+    }
+    return translated;
+  });
 }
 
 async function startServer() {
@@ -110,9 +136,40 @@ async function startServer() {
   });
 
   app.post('/api/translate', async (req, res) => {
-    const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
     const provider: Provider | null =
       req.body?.provider === 'google' || req.body?.provider === 'bing' ? req.body.provider : null;
+    if (!provider) {
+      res.status(400).json({ error: 'Provider must be "google" or "bing".' });
+      return;
+    }
+
+    if (Array.isArray(req.body?.texts)) {
+      const batchTexts = req.body.texts
+        .filter((item: unknown): item is string => typeof item === 'string')
+        .map((item: string) => item.trim())
+        .filter((item: string) => item.length > 0);
+      if (batchTexts.length === 0 || batchTexts.length > 25) {
+        res.status(400).json({ error: 'Batch texts must contain between 1 and 25 items.' });
+        return;
+      }
+      try {
+        const translations =
+          provider === 'google'
+            ? await translateBatchWithGoogle(batchTexts)
+            : await translateBatchWithBing(batchTexts);
+        res.json({ translations, provider, mode: 'live' });
+      } catch {
+        res.json({
+          translations: null,
+          provider,
+          mode: 'unavailable',
+          message: `${provider === 'google' ? 'Google' : 'Bing'} endpoint is unreachable in this preview environment.`,
+        });
+      }
+      return;
+    }
+
+    const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
 
     if (!rawText) {
       res.status(400).json({ error: 'Text is required.' });
@@ -122,14 +179,12 @@ async function startServer() {
       res.status(400).json({ error: 'Text must be 5000 characters or fewer.' });
       return;
     }
-    if (!provider) {
-      res.status(400).json({ error: 'Provider must be "google" or "bing".' });
-      return;
-    }
 
     try {
       const translatedText =
-        provider === 'google' ? await translateWithGoogle(rawText) : await translateWithBing(rawText);
+        provider === 'google'
+          ? await translateWithGoogle(rawText)
+          : (await translateBatchWithBing([rawText]))[0];
       res.json({
         translatedText,
         provider,

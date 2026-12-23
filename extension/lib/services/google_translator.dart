@@ -5,7 +5,12 @@ import '../models/bilinguax_config.dart';
 import 'translator.dart';
 
 /// Google Translate client targeting Traditional Chinese (`zh-TW`).
+/// Combines multiple segments with a rare Unicode delimiter to cut API calls,
+/// falling back to individual requests only if a response splits unevenly.
 class GoogleTranslator implements TranslatorService {
+  static const String _batchDelimiter = '\n\n⸻\n\n';
+  static final RegExp _splitPattern = RegExp(r'\s*⸻\s*');
+
   @override
   TranslateProvider get provider => TranslateProvider.google;
 
@@ -55,5 +60,43 @@ class GoogleTranslator implements TranslatorService {
     }
     BilinguaXLogger.info('google', 'Result: "${BilinguaXLogger.snippet(result)}"');
     return result;
+  }
+
+  @override
+  Future<List<String>> translateBatchToTraditionalChinese(List<String> texts) async {
+    if (texts.isEmpty) return const <String>[];
+    if (texts.length == 1) {
+      return [await translateToTraditionalChinese(texts.first)];
+    }
+
+    final joined = texts.join(_batchDelimiter);
+    BilinguaXLogger.info(
+      'google',
+      'BATCH translating ${texts.length} item(s) in 1 request (${joined.length} chars)',
+    );
+
+    final translatedJoined = await translateToTraditionalChinese(joined);
+    final parts = translatedJoined
+        .split(_splitPattern)
+        .map((part) => part.trim())
+        .toList();
+
+    if (parts.length == texts.length && parts.every((part) => part.isNotEmpty)) {
+      BilinguaXLogger.info(
+        'google',
+        'BATCH OK: aligned ${parts.length}/${texts.length} items from 1 API request',
+      );
+      return parts;
+    }
+
+    BilinguaXLogger.warn(
+      'google',
+      'BATCH delimiter mismatch (got ${parts.length} parts for ${texts.length} inputs); falling back individually',
+    );
+    final results = <String>[];
+    for (final item in texts) {
+      results.add(await translateToTraditionalChinese(item));
+    }
+    return results;
   }
 }

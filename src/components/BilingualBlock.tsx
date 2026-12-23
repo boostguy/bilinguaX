@@ -1,4 +1,4 @@
-import type { AppendTag, BilinguaXConfig, FilterDecision } from '../utils/bilinguaxEngine';
+import type { BilinguaXConfig, FilterDecision } from '../utils/bilinguaxEngine';
 
 interface BilingualBlockProps {
   original: string;
@@ -18,7 +18,6 @@ export function BilingualBlock({
   sourceTag = 'div',
 }: BilingualBlockProps) {
   const showSkippedOutline = config.highlightSkipped && !decision.shouldTranslate;
-  const TranslationTag: AppendTag = config.appendTag;
 
   const sourceClasses =
     variant === 'subtitle'
@@ -80,23 +79,27 @@ export function BilingualBlock({
       {renderSource()}
 
       {decision.shouldTranslate && translated && (
-        <TranslationTag
+        <div
           lang="zh-Hant"
-          data-bilinguax-appended={TranslationTag}
+          data-bilinguax-appended="div"
           className={
             variant === 'subtitle'
               ? 'mt-1.5 block font-medium leading-[1.35] text-amber-200 [text-shadow:0_1px_4px_rgba(0,0,0,0.92)]'
-              : 'mt-1.5 border-t border-blue-100 pt-1.5 font-normal leading-relaxed text-blue-900'
+              : variant === 'blockquote'
+                ? 'mt-1.5 border-t border-slate-200/80 pt-1.5 font-normal leading-relaxed text-slate-700'
+                : variant === 'inline-label'
+                  ? 'mt-1.5 border-t border-slate-200/80 pt-1.5 font-normal leading-relaxed text-slate-500'
+                  : 'mt-1.5 border-t border-slate-200/80 pt-1.5 font-normal leading-relaxed text-slate-900'
           }
           style={translationStyle}
         >
           {translated}
           {config.showLanguageHint && (
             <span className="ml-2 font-mono text-[11px] text-slate-400">
-              {`· <${TranslationTag}> · ${config.provider === 'google' ? 'Google' : 'Bing'}`}
+              {`· <div> · ${config.provider === 'google' ? 'Google' : 'Bing'}`}
             </span>
           )}
-        </TranslationTag>
+        </div>
       )}
 
       {showSkippedOutline && (

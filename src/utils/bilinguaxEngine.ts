@@ -1,5 +1,4 @@
 export type TranslateProvider = 'google' | 'bing';
-export type AppendTag = 'div' | 'p';
 export type SceneMode = 'x' | 'youtube' | 'article' | 'tester';
 
 export type NodeKind =
@@ -18,13 +17,8 @@ export type NodeKind =
 export interface BilinguaXConfig {
   enabled: boolean;
   provider: TranslateProvider;
-  appendTag: AppendTag;
   minWords: number;
   allowShortSubtitles: boolean;
-  translateXPosts: boolean;
-  translateXSubtitles: boolean;
-  translateYouTubeSubtitles: boolean;
-  translateMainBody: boolean;
   skipUiComponents: boolean;
   enableLogging: boolean;
   subtitleFontSize: number;
@@ -37,13 +31,8 @@ export interface BilinguaXConfig {
 export const DEFAULT_CONFIG: BilinguaXConfig = {
   enabled: true,
   provider: 'google',
-  appendTag: 'div',
   minWords: 5,
   allowShortSubtitles: true,
-  translateXPosts: true,
-  translateXSubtitles: true,
-  translateYouTubeSubtitles: true,
-  translateMainBody: true,
   skipUiComponents: true,
   enableLogging: false,
   subtitleFontSize: 24,
@@ -91,6 +80,9 @@ const HANDLE_OR_TAG_PATTERN = /(^|\s)[@#][\w_]+/g;
 const NUMERIC_TOKEN_PATTERN = /\b\d+(?:\.\d+)?[A-Za-z]*\b/g;
 const CJK_PATTERN = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/g;
 const ENGLISH_WORD_PATTERN = /[A-Za-z]+(?:['’][A-Za-z]+)*/g;
+
+export const BATCH_DELIMITER = '\n\n⸻\n\n';
+const BATCH_SPLIT_PATTERN = /\s*⸻\s*/;
 
 /**
  * Counts meaningful English words while ignoring URLs, @handles, #hashtags,
@@ -179,51 +171,6 @@ export function evaluateNode(candidate: FilterCandidate, config: BilinguaXConfig
     }
   }
 
-  // Scope checks for X, YouTube, and general web pages.
-  if (candidate.kind === 'x_post' && !config.translateXPosts) {
-    return {
-      shouldTranslate: false,
-      wordCount,
-      reason: 'X posts disabled in settings',
-      category: 'skipped_scope',
-    };
-  }
-
-  if (candidate.kind === 'x_subtitle' && !config.translateXSubtitles) {
-    return {
-      shouldTranslate: false,
-      wordCount,
-      reason: 'X subtitles disabled in settings',
-      category: 'skipped_scope',
-    };
-  }
-
-  if (candidate.kind === 'youtube_subtitle' && !config.translateYouTubeSubtitles) {
-    return {
-      shouldTranslate: false,
-      wordCount,
-      reason: 'YouTube subtitles disabled in settings',
-      category: 'skipped_scope',
-    };
-  }
-
-  if (
-    (candidate.kind === 'article_body' ||
-      candidate.kind === 'article_heading' ||
-      candidate.kind === 'youtube_description' ||
-      candidate.kind === 'youtube_comment' ||
-      candidate.kind === 'short_label' ||
-      candidate.kind === 'custom_span') &&
-    !config.translateMainBody
-  ) {
-    return {
-      shouldTranslate: false,
-      wordCount,
-      reason: 'Main body translation disabled',
-      category: 'skipped_scope',
-    };
-  }
-
   // General pages must live inside main/article containers (not loose sidebar labels).
   if (
     (candidate.kind === 'short_label' || candidate.kind === 'custom_span') &&
@@ -250,9 +197,51 @@ export function evaluateNode(candidate: FilterCandidate, config: BilinguaXConfig
   return {
     shouldTranslate: true,
     wordCount,
-    reason: `Append <${config.appendTag}> (${wordCount} words)`,
+    reason: `Append <div> (${wordCount} words)`,
     category: 'translated',
   };
+}
+
+/**
+ * Splits a list of texts into bounded chunks for batched translate API calls.
+ * Mirrors Dart `chunkTextsForBatch()` in `lib/services/translator.dart`.
+ */
+export function chunkTextsForBatch(
+  texts: string[],
+  maxItems: number,
+  maxChars: number,
+): string[][] {
+  const chunks: string[][] = [];
+  let current: string[] = [];
+  let currentChars = 0;
+
+  for (const text of texts) {
+    const nextChars = currentChars + text.length + 6;
+    if (current.length > 0 && (current.length >= maxItems || nextChars > maxChars)) {
+      chunks.push(current);
+      current = [];
+      currentChars = 0;
+    }
+    current.push(text);
+    currentChars += text.length + 6;
+  }
+
+  if (current.length > 0) {
+    chunks.push(current);
+  }
+  return chunks;
+}
+
+/**
+ * Splits a delimiter-joined batch response back into individual translations.
+ * Returns null if the segment count mismatches so callers can fall back safely.
+ */
+export function splitBatchTranslation(joined: string, expectedCount: number): string[] | null {
+  const parts = joined.split(BATCH_SPLIT_PATTERN).map((part) => part.trim());
+  if (parts.length !== expectedCount || parts.some((part) => part.length === 0)) {
+    return null;
+  }
+  return parts;
 }
 
 export function summarizeDecisions(decisions: FilterDecision[]): {
@@ -269,8 +258,4 @@ export function summarizeDecisions(decisions: FilterDecision[]): {
     else if (d.category === 'skipped_short') skippedShort += 1;
   }
   return { translated, skippedUi, skippedShort };
-}
-
-export function isValidAppendTag(value: string): value is AppendTag {
-  return value === 'div' || value === 'p';
 }

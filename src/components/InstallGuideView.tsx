@@ -39,8 +39,7 @@ export function InstallGuideView({
                 <p className="mt-1 text-sm text-slate-600">
                   The ZIP archive bakes your current Simulator defaults into{' '}
                   <code className="font-mono text-xs text-slate-800">lib/models/bilinguax_config.dart</code>, including{' '}
-                  {config.provider === 'google' ? 'Google Translate' : 'Bing Translator'},{' '}
-                  <code className="font-mono text-xs text-slate-800">&lt;{config.appendTag}&gt;</code> append mode, a{' '}
+                  {config.provider === 'google' ? 'Google Translate' : 'Bing Translator'}, a{' '}
                   {config.minWords}-word minimum filter, {config.subtitleFontSize}px subtitles, and diagnostic logging ({config.enableLogging ? 'on' : 'off'}).
                 </p>
                 <button
@@ -60,7 +59,8 @@ export function InstallGuideView({
               <div className="min-w-0 flex-1">
                 <h3 className="text-sm font-semibold text-slate-900">Compile Dart 3 to MV3 bundles</h3>
                 <p className="mt-1 text-sm text-slate-600">
-                  With Dart SDK 3.4 or newer installed, unzip the package and run the build script:
+                  With Dart SDK 3.4 or newer installed, unzip the package and run the build script. Each successful run automatically bumps the patch version in{' '}
+                  <code className="font-mono text-xs text-slate-800">web/manifest.json</code> by +1.
                 </p>
                 <pre className="mt-2.5 overflow-x-auto rounded-lg bg-slate-950 p-3.5 font-mono text-xs leading-relaxed text-slate-100">
 {`cd bilinguax-dart-extension
@@ -89,12 +89,12 @@ chmod +x build.sh
           <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
             Turn on <span className="font-medium text-slate-900">Enable diagnostic logging</span> in the popup or Inspector to emit structured{' '}
             <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-800">[BilinguaX]</code>{' '}
-            traces in DevTools across the popup, page content script, and background service worker (candidate counts, skip reasons, cache hits/misses, HTTP status, and latency).
+            traces in DevTools across the popup, page content script, and background service worker (candidate counts, skip reasons, batch API calls saved, cache hits/misses, and HTTP latency).
           </p>
         </section>
 
         <section className="rounded-xl border border-slate-200 bg-white p-6">
-          <h3 className="text-sm font-semibold text-slate-900">API Endpoints Used by the Extension</h3>
+          <h3 className="text-sm font-semibold text-slate-900">API Endpoints &amp; Batching</h3>
           <div className="mt-3 divide-y divide-slate-100 text-sm">
             <div className="flex flex-col gap-1 py-3 sm:flex-row sm:items-baseline sm:justify-between">
               <span className="font-medium text-slate-900">Google Translate (zh-TW)</span>
@@ -106,7 +106,7 @@ chmod +x build.sh
             </div>
           </div>
           <p className="mt-3 text-xs leading-relaxed text-slate-500">
-            Translation requests run inside the Dart MV3 background service worker with an in-memory 400-entry cache so content scripts avoid page CORS restrictions.
+            Translation requests run inside the Dart MV3 background service worker with an in-memory 400-entry cache and request deduplication. Bing batches up to 25 blocks natively per POST; Google combines up to 12 blocks with a safe delimiter and falls back per item only on mismatch.
           </p>
         </section>
       </div>
@@ -133,13 +133,6 @@ chmod +x build.sh
             </div>
 
             <div className="text-xs">
-              <div className="mb-1 font-medium text-slate-600">Bilingual Append Tag</div>
-              <div className="rounded-md border border-slate-300 bg-white px-2.5 py-2 font-mono text-[12px] text-slate-900">
-                {`Append <${config.appendTag}> below`}
-              </div>
-            </div>
-
-            <div className="text-xs">
               <div className="flex items-center justify-between">
                 <span className="font-medium text-slate-600">Skip short text under</span>
                 <span className="font-mono font-medium text-blue-700 tabular-nums">
@@ -156,7 +149,7 @@ chmod +x build.sh
 
             <div className="text-xs">
               <div className="flex items-center justify-between">
-                <span className="font-medium text-slate-600">Subtitle font size</span>
+                <span className="font-medium text-slate-600">YouTube subtitle size</span>
                 <span className="font-mono font-medium text-blue-700 tabular-nums">
                   {config.subtitleFontSize}px
                 </span>
@@ -170,10 +163,6 @@ chmod +x build.sh
             </div>
 
             <div className="flex flex-col gap-1.5 text-xs text-slate-700">
-              <div>{config.translateXPosts ? '✓' : '○'} X posts &amp; threads</div>
-              <div>{config.translateXSubtitles ? '✓' : '○'} X video subtitles</div>
-              <div>{config.translateYouTubeSubtitles ? '✓' : '○'} YouTube subtitles</div>
-              <div>{config.translateMainBody ? '✓' : '○'} Main body paragraphs</div>
               <div>{config.skipUiComponents ? '✓' : '○'} Exclude UI components</div>
               <div className="mt-1 border-t border-slate-200 pt-2 text-slate-600">
                 {config.enableLogging ? '✓' : '○'} Enable diagnostic logging

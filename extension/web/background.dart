@@ -7,7 +7,85 @@ import 'package:bilinguax/services/translator.dart';
 external void _onMessageAddListener(JSFunction listener);
 
 final Map<String, String> _cache = <String, String>{};
+final Map<TranslateProvider, TranslatorService> _translators =
+    <TranslateProvider, TranslatorService>{};
 const int _maxCacheEntries = 400;
+
+TranslatorService _getTranslator(TranslateProvider provider) {
+  return _translators.putIfAbsent(provider, () => createTranslator(provider));
+}
+
+void _putCache(String key, String value) {
+  if (_cache.length >= _maxCacheEntries) {
+    _cache.remove(_cache.keys.first);
+  }
+  _cache[key] = value;
+}
+
+Future<Map<String, Object>> _handleBatch(
+  List<String> rawTexts,
+  TranslateProvider provider,
+) async {
+  final watch = Stopwatch()..start();
+  final results = List<String?>.filled(rawTexts.length, null);
+  final uncachedUnique = <String>[];
+  final uncachedSet = <String>{};
+  var cachedCount = 0;
+
+  for (var i = 0; i < rawTexts.length; i++) {
+    final text = rawTexts[i].trim();
+    if (text.isEmpty) continue;
+    final key = '${provider.id}::$text';
+    final cached = _cache[key];
+    if (cached != null) {
+      results[i] = cached;
+      cachedCount += 1;
+    } else if (uncachedSet.add(text)) {
+      uncachedUnique.add(text);
+    }
+  }
+
+  final maxItems = provider == TranslateProvider.bing ? 25 : 12;
+  final maxChars = provider == TranslateProvider.bing ? 4500 : 1600;
+  final chunks = chunkTextsForBatch(
+    uncachedUnique,
+    maxItems: maxItems,
+    maxChars: maxChars,
+  );
+
+  final translator = _getTranslator(provider);
+  var apiCalls = 0;
+
+  for (final chunk in chunks) {
+    apiCalls += 1;
+    final translatedChunk = await translator.translateBatchToTraditionalChinese(chunk);
+    for (var j = 0; j < chunk.length; j++) {
+      _putCache('${provider.id}::${chunk[j]}', translatedChunk[j]);
+    }
+  }
+
+  for (var i = 0; i < rawTexts.length; i++) {
+    if (results[i] != null) continue;
+    final text = rawTexts[i].trim();
+    if (text.isEmpty) continue;
+    results[i] = _cache['${provider.id}::$text'];
+  }
+
+  watch.stop();
+  BilinguaXLogger.info(
+    'background',
+    'BATCH [${provider.id}] requested=${rawTexts.length} cached=$cachedCount '
+        'uniqueMiss=${uncachedUnique.length} apiCalls=$apiCalls '
+        'in ${watch.elapsedMilliseconds}ms (cache=${_cache.length}/$_maxCacheEntries)',
+  );
+
+  return {
+    'ok': true,
+    'translations': results,
+    'cachedCount': cachedCount,
+    'apiCalls': apiCalls,
+  };
+}
 
 void main() {
   _onMessageAddListener(
@@ -26,6 +104,30 @@ void main() {
         return false.toJS;
       }
 
+      if (action == 'translateBatch') {
+        final rawList = map['texts'];
+        final provider = TranslateProvider.fromId(map['provider'] as String?);
+        if (rawList is! List || rawList.isEmpty) {
+          sendResponse.callAsFunction(
+            null,
+            {'ok': true, 'translations': <String>[], 'cachedCount': 0, 'apiCalls': 0}.jsify(),
+          );
+          return false.toJS;
+        }
+
+        final texts = rawList.map((item) => (item as Object?)?.toString() ?? '').toList();
+        _handleBatch(texts, provider).then((payload) {
+          sendResponse.callAsFunction(null, payload.jsify());
+        }).catchError((Object err) {
+          BilinguaXLogger.error('background', 'BATCH FAILED [${provider.id}]', err);
+          sendResponse.callAsFunction(
+            null,
+            {'ok': false, 'error': err.toString()}.jsify(),
+          );
+        });
+        return true.toJS;
+      }
+
       if (action != 'translate') return false.toJS;
 
       final text = (map['text'] as String? ?? '').trim();
@@ -36,47 +138,23 @@ void main() {
         return false.toJS;
       }
 
-      final cacheKey = '${provider.id}::$text';
-      final cached = _cache[cacheKey];
-      if (cached != null) {
-        BilinguaXLogger.info(
-          'background',
-          'Cache HIT [${provider.id}] (${_cache.length}/$_maxCacheEntries): "${BilinguaXLogger.snippet(text)}"',
-        );
-        sendResponse.callAsFunction(
-          null,
-          {'ok': true, 'translatedText': cached, 'cached': true}.jsify(),
-        );
-        return false.toJS;
-      }
-
-      BilinguaXLogger.info(
-        'background',
-        'Cache MISS [${provider.id}]; dispatching API call for "${BilinguaXLogger.snippet(text)}"',
-      );
-      final watch = Stopwatch()..start();
-
-      createTranslator(provider).translateToTraditionalChinese(text).then((translated) {
-        watch.stop();
-        if (_cache.length >= _maxCacheEntries) {
-          _cache.remove(_cache.keys.first);
+      _handleBatch([text], provider).then((payload) {
+        final list = payload['translations'] as List<String?>;
+        final translated = list.isNotEmpty ? list.first : null;
+        if (translated == null || translated.isEmpty) {
+          sendResponse.callAsFunction(null, {'ok': false, 'error': 'Empty translation'}.jsify());
+          return;
         }
-        _cache[cacheKey] = translated;
-        BilinguaXLogger.info(
-          'background',
-          'OK [${provider.id}] in ${watch.elapsedMilliseconds}ms (cache=${_cache.length})',
-        );
         sendResponse.callAsFunction(
           null,
-          {'ok': true, 'translatedText': translated, 'cached': false}.jsify(),
+          {
+            'ok': true,
+            'translatedText': translated,
+            'cached': (payload['cachedCount'] as int) > 0,
+          }.jsify(),
         );
       }).catchError((Object err) {
-        watch.stop();
-        BilinguaXLogger.error(
-          'background',
-          'FAILED [${provider.id}] after ${watch.elapsedMilliseconds}ms',
-          err,
-        );
+        BilinguaXLogger.error('background', 'FAILED [${provider.id}]', err);
         sendResponse.callAsFunction(
           null,
           {'ok': false, 'error': err.toString()}.jsify(),

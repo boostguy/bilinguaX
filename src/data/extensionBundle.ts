@@ -33,31 +33,16 @@ export interface ExtensionFileEntry {
 export function buildCustomizedConfigDart(base: string, config: BilinguaXConfig): string {
   const providerEnum =
     config.provider === 'bing' ? 'TranslateProvider.bing' : 'TranslateProvider.google';
-  const tagEnum = config.appendTag === 'p' ? 'AppendTag.p' : 'AppendTag.div';
   const opacity = (config.translationOpacity / 100).toFixed(2);
   const scale = (config.translationFontScale / 100).toFixed(2);
 
   return base
     .replace('this.enabled = true,', `this.enabled = ${config.enabled},`)
     .replace('this.provider = TranslateProvider.google,', `this.provider = ${providerEnum},`)
-    .replace('this.appendTag = AppendTag.div,', `this.appendTag = ${tagEnum},`)
     .replace('this.minWords = 5,', `this.minWords = ${config.minWords},`)
     .replace(
       'this.allowShortSubtitles = true,',
       `this.allowShortSubtitles = ${config.allowShortSubtitles},`,
-    )
-    .replace('this.translateXPosts = true,', `this.translateXPosts = ${config.translateXPosts},`)
-    .replace(
-      'this.translateXSubtitles = true,',
-      `this.translateXSubtitles = ${config.translateXSubtitles},`,
-    )
-    .replace(
-      'this.translateYouTubeSubtitles = true,',
-      `this.translateYouTubeSubtitles = ${config.translateYouTubeSubtitles},`,
-    )
-    .replace(
-      'this.translateMainBody = true,',
-      `this.translateMainBody = ${config.translateMainBody},`,
     )
     .replace(
       'this.skipUiComponents = true,',

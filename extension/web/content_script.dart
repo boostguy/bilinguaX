@@ -70,37 +70,45 @@ Future<BilinguaXConfig> _loadConfig() async {
   return const BilinguaXConfig();
 }
 
-Future<String?> _requestTranslation(String text, TranslateProvider provider) async {
+Future<List<String?>?> _requestBatchTranslation(
+  List<String> texts,
+  TranslateProvider provider,
+) async {
+  if (texts.isEmpty) return const <String?>[];
   if (!_isExtensionContextValid()) {
     _handleContextInvalidated();
     return null;
   }
   try {
     final res = await _sendMessage({
-      'action': 'translate',
-      'text': text,
+      'action': 'translateBatch',
+      'texts': texts,
       'provider': provider.id,
       'enableLogging': _config.enableLogging,
     }.jsify()).toDart;
     final map = res?.dartify();
-    if (map is Map && map['ok'] == true && map['translatedText'] is String) {
-      final cached = map['cached'] == true ? ' (cache)' : '';
+    if (map is Map && map['ok'] == true && map['translations'] is List) {
+      final rawList = map['translations'] as List;
+      final cachedCount = map['cachedCount'] is int ? map['cachedCount'] as int : 0;
+      final apiCalls = map['apiCalls'] is int ? map['apiCalls'] as int : 0;
       BilinguaXLogger.info(
         'content',
-        'Translated$cached [${provider.id}]: "${BilinguaXLogger.snippet(text)}" -> "${BilinguaXLogger.snippet(map['translatedText'] as String)}"',
+        'Batch [${provider.id}] resolved ${rawList.length} item(s): cached=$cachedCount apiCalls=$apiCalls',
       );
-      return map['translatedText'] as String;
+      return rawList
+          .map((item) => item is String && item.trim().isNotEmpty ? item.trim() : null)
+          .toList();
     }
     BilinguaXLogger.warn(
       'content',
-      'Translation response failed [${provider.id}]: $map',
+      'Batch translation failed [${provider.id}]: $map',
     );
   } catch (err) {
     if (_isInvalidatedError(err)) {
       _handleContextInvalidated(err);
       return null;
     }
-    BilinguaXLogger.error('content', 'sendMessage(translate) threw an error', err);
+    BilinguaXLogger.error('content', 'sendMessage(translateBatch) threw an error', err);
     return null;
   }
   return null;
@@ -108,10 +116,12 @@ Future<String?> _requestTranslation(String text, TranslateProvider provider) asy
 
 void _appendTranslation(web.Element source, String translatedText) {
   if (source.querySelector('.${DomFilter.translationClass}') != null) return;
+  if (source.nextElementSibling?.classList.contains(DomFilter.translationClass) == true) {
+    return;
+  }
 
   final isSubtitle = DomFilter.isSubtitleNode(source);
-  final tag = _config.appendTag.tagName;
-  final node = web.document.createElement(tag)
+  final node = web.document.createElement('div')
     ..className = DomFilter.translationClass
     ..textContent = translatedText;
 
@@ -181,15 +191,12 @@ Future<int> _scanPage({String trigger = 'auto'}) async {
     BilinguaXLogger.info(
       'content',
       'Scan start ($trigger) host=$hostname site=${site.name} provider=${_config.provider.id} '
-          'tag=<${_config.appendTag.tagName}> minWords=${_config.minWords} candidates=${candidates.length}',
+          'minWords=${_config.minWords} candidates=${candidates.length}',
     );
 
-    for (final element in candidates) {
-      if (!_isExtensionContextValid()) {
-        _handleContextInvalidated();
-        break;
-      }
+    final eligible = <(web.Element, String)>[];
 
+    for (final element in candidates) {
       final verdict = DomFilter.evaluate(element, _config);
       final rawText = (element.textContent ?? '').trim();
 
@@ -205,21 +212,33 @@ Future<int> _scanPage({String trigger = 'auto'}) async {
 
       BilinguaXLogger.info(
         'filter',
-        'MATCH <${element.tagName.toLowerCase()}> (${verdict.wordCount}w) text="${BilinguaXLogger.snippet(rawText)}"',
+        'QUEUE <${element.tagName.toLowerCase()}> (${verdict.wordCount}w) text="${BilinguaXLogger.snippet(rawText)}"',
       );
       element.setAttribute(DomFilter.processedAttr, 'true');
+      eligible.add((element, rawText));
+    }
 
-      final translated = await _requestTranslation(rawText, _config.provider);
-      if (_contextInvalidated) {
-        element.removeAttribute(DomFilter.processedAttr);
-        break;
-      }
-      if (translated != null && translated.isNotEmpty) {
-        _appendTranslation(element, translated);
-        translatedNow += 1;
+    if (eligible.isNotEmpty) {
+      final texts = eligible.map((entry) => entry.$2).toList();
+      final translations = await _requestBatchTranslation(texts, _config.provider);
+
+      if (_contextInvalidated || translations == null) {
+        for (final entry in eligible) {
+          entry.$1.removeAttribute(DomFilter.processedAttr);
+        }
+        failed = eligible.length;
       } else {
-        failed += 1;
-        element.removeAttribute(DomFilter.processedAttr);
+        for (var i = 0; i < eligible.length; i++) {
+          final element = eligible[i].$1;
+          final translated = i < translations.length ? translations[i] : null;
+          if (translated != null && translated.isNotEmpty) {
+            _appendTranslation(element, translated);
+            translatedNow += 1;
+          } else {
+            failed += 1;
+            element.removeAttribute(DomFilter.processedAttr);
+          }
+        }
       }
     }
 
@@ -265,7 +284,8 @@ Future<void> main() async {
   BilinguaXLogger.info(
     'content',
     'Loaded config: enabled=${_config.enabled} provider=${_config.provider.id} '
-        'tag=<${_config.appendTag.tagName}> minWords=${_config.minWords} logging=${_config.enableLogging}',
+        'minWords=${_config.minWords} subtitleFontSize=${_config.subtitleFontSize}px '
+        'logging=${_config.enableLogging}',
   );
 
   _onMessage(

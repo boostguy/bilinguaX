@@ -146,15 +146,11 @@ class DomFilter {
     final results = <web.Element>[];
 
     if (site == TargetSite.x) {
-      if (config.translateXPosts) {
-        for (final selector in _xPostSelectors) {
-          _collect(document, selector, results);
-        }
+      for (final selector in _xPostSelectors) {
+        _collect(document, selector, results);
       }
-      if (config.translateXSubtitles) {
-        for (final selector in _xSubtitleSelectors) {
-          _collect(document, selector, results);
-        }
+      for (final selector in _xSubtitleSelectors) {
+        _collect(document, selector, results);
       }
 
       if (results.isEmpty) {
@@ -177,46 +173,40 @@ class DomFilter {
     }
 
     if (site == TargetSite.youtube) {
-      if (config.translateYouTubeSubtitles) {
-        for (final selector in _youtubeSubtitleSelectors) {
-          _collect(document, selector, results);
-        }
+      for (final selector in _youtubeSubtitleSelectors) {
+        _collect(document, selector, results);
       }
-      if (config.translateMainBody) {
-        for (final selector in _youtubeBodySelectors) {
-          _collect(document, selector, results);
-        }
+      for (final selector in _youtubeBodySelectors) {
+        _collect(document, selector, results);
       }
       BilinguaXLogger.info('collect', 'YouTube total unique candidates collected: ${results.length}');
       return results;
     }
 
     // General web pages: restrict strictly to main body containers.
-    if (config.translateMainBody) {
-      final containers = document.querySelectorAll(_mainContainerSelector);
-      BilinguaXLogger.info(
-        'collect',
-        'General page matched ${containers.length} main container(s) via "$_mainContainerSelector"',
-      );
-      for (var i = 0; i < containers.length; i++) {
-        final node = containers.item(i);
-        if (node is! web.Element) continue;
-        final nodes = node.querySelectorAll('p, blockquote, li, h1, h2, h3, div, span');
-        for (var j = 0; j < nodes.length; j++) {
-          final el = nodes.item(j);
-          if (el is web.Element) {
-            if ((el.tagName == 'DIV' || el.tagName == 'SPAN') &&
-                el.querySelector('p, div, blockquote, ul, ol') != null) {
-              continue;
-            }
-            if (!_containsNode(results, el)) {
-              results.add(el);
-            }
+    final containers = document.querySelectorAll(_mainContainerSelector);
+    BilinguaXLogger.info(
+      'collect',
+      'General page matched ${containers.length} main container(s) via "$_mainContainerSelector"',
+    );
+    for (var i = 0; i < containers.length; i++) {
+      final node = containers.item(i);
+      if (node is! web.Element) continue;
+      final nodes = node.querySelectorAll('p, blockquote, li, h1, h2, h3, div, span');
+      for (var j = 0; j < nodes.length; j++) {
+        final el = nodes.item(j);
+        if (el is web.Element) {
+          if ((el.tagName == 'DIV' || el.tagName == 'SPAN') &&
+              el.querySelector('p, div, blockquote, ul, ol') != null) {
+            continue;
+          }
+          if (!_containsNode(results, el)) {
+            results.add(el);
           }
         }
       }
-      BilinguaXLogger.info('collect', 'General page total unique candidates collected: ${results.length}');
     }
+    BilinguaXLogger.info('collect', 'General page total unique candidates collected: ${results.length}');
 
     return results;
   }

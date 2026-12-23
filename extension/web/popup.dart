@@ -37,15 +37,10 @@ Future<int?> _getActiveTabId() async {
 Future<void> main() async {
   final enabledToggle = web.document.getElementById('enabledToggle') as web.HTMLInputElement;
   final providerSelect = web.document.getElementById('providerSelect') as web.HTMLSelectElement;
-  final tagSelect = web.document.getElementById('tagSelect') as web.HTMLSelectElement;
   final minWordsInput = web.document.getElementById('minWordsInput') as web.HTMLInputElement;
   final minWordsValue = web.document.getElementById('minWordsValue') as web.HTMLElement;
   final subtitleSizeInput = web.document.getElementById('subtitleSizeInput') as web.HTMLInputElement;
   final subtitleSizeValue = web.document.getElementById('subtitleSizeValue') as web.HTMLElement;
-  final xPostsCheck = web.document.getElementById('xPostsCheck') as web.HTMLInputElement;
-  final xSubtitlesCheck = web.document.getElementById('xSubtitlesCheck') as web.HTMLInputElement;
-  final ytSubtitlesCheck = web.document.getElementById('ytSubtitlesCheck') as web.HTMLInputElement;
-  final mainBodyCheck = web.document.getElementById('mainBodyCheck') as web.HTMLInputElement;
   final skipUiCheck = web.document.getElementById('skipUiCheck') as web.HTMLInputElement;
   final loggingCheck = web.document.getElementById('loggingCheck') as web.HTMLInputElement;
   final actionButton = web.document.getElementById('actionButton') as web.HTMLButtonElement;
@@ -68,12 +63,7 @@ Future<void> main() async {
     return BilinguaXConfig(
       enabled: enabled,
       provider: TranslateProvider.fromId(providerSelect.value),
-      appendTag: AppendTag.fromTag(tagSelect.value),
       minWords: int.tryParse(minWordsInput.value) ?? 5,
-      translateXPosts: xPostsCheck.checked,
-      translateXSubtitles: xSubtitlesCheck.checked,
-      translateYouTubeSubtitles: ytSubtitlesCheck.checked,
-      translateMainBody: mainBodyCheck.checked,
       skipUiComponents: skipUiCheck.checked,
       enableLogging: loggingCheck.checked,
       subtitleFontSize: int.tryParse(subtitleSizeInput.value) ?? 24,
@@ -87,21 +77,16 @@ Future<void> main() async {
   BilinguaXLogger.enabled = config.enableLogging;
   BilinguaXLogger.info(
     'popup',
-    'Opened popup: provider=${config.provider.id} tag=<${config.appendTag.tagName}> '
-        'minWords=${config.minWords} auto=${config.enabled} logging=${config.enableLogging}',
+    'Opened popup: provider=${config.provider.id} minWords=${config.minWords} '
+        'subtitleFontSize=${config.subtitleFontSize}px auto=${config.enabled} logging=${config.enableLogging}',
   );
 
   enabledToggle.checked = config.enabled;
   providerSelect.value = config.provider.id;
-  tagSelect.value = config.appendTag.tagName;
   minWordsInput.value = config.minWords.toString();
   minWordsValue.textContent = '${config.minWords} words';
   subtitleSizeInput.value = config.subtitleFontSize.toString();
   subtitleSizeValue.textContent = '${config.subtitleFontSize}px';
-  xPostsCheck.checked = config.translateXPosts;
-  xSubtitlesCheck.checked = config.translateXSubtitles;
-  ytSubtitlesCheck.checked = config.translateYouTubeSubtitles;
-  mainBodyCheck.checked = config.translateMainBody;
   skipUiCheck.checked = config.skipUiComponents;
   loggingCheck.checked = config.enableLogging;
 

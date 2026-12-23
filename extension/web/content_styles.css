@@ -3,11 +3,11 @@
   margin-top: 0.35em;
   margin-bottom: 0.5em;
   padding-top: 0.25em;
-  color: #1e3a8a;
+  color: inherit;
   font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
   line-height: 1.6;
   font-weight: 400;
-  border-top: 1px solid rgba(29, 78, 216, 0.14);
+  border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent);
 }
 
 .bilinguax-translation.bilinguax-subtitle {

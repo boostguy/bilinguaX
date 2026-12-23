@@ -1,7 +1,6 @@
 import { RotateCcw, X } from 'lucide-react';
 import {
   DEFAULT_CONFIG,
-  type AppendTag,
   type BilinguaXConfig,
   type TranslateProvider,
 } from '../utils/bilinguaxEngine';
@@ -113,35 +112,9 @@ export function InspectorSidebar({
           })}
         </div>
         <span className="text-[11px] text-slate-500">
-          Target locale: {config.provider === 'google' ? 'zh-TW (Traditional)' : 'zh-Hant (Traditional)'}
-        </span>
-      </div>
-
-      {/* Append Tag */}
-      <div className="flex flex-col gap-2">
-        <span className="text-xs font-semibold text-slate-700">Bilingual Append Element</span>
-        <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1" role="group" aria-label="Append HTML Element">
-          {(['div', 'p'] as AppendTag[]).map((tag) => {
-            const active = config.appendTag === tag;
-            return (
-              <button
-                key={tag}
-                type="button"
-                aria-pressed={active}
-                onClick={() => update('appendTag', tag)}
-                className={`rounded-md px-3 py-1.5 font-mono text-xs font-medium transition-colors whitespace-nowrap ${
-                  active
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {`<${tag}>`}
-              </button>
-            );
-          })}
-        </div>
-        <span className="text-[11px] text-slate-500">
-          Appends below original English without replacing words.
+          {config.provider === 'google'
+            ? 'zh-TW · batched up to 12 blocks per request'
+            : 'zh-Hant · native batch up to 25 blocks per request'}
         </span>
       </div>
 
@@ -169,45 +142,9 @@ export function InspectorSidebar({
         </span>
       </div>
 
-      {/* Target Scopes */}
-      <fieldset className="flex flex-col gap-1.5 border-t border-slate-100 pt-3">
-        <legend className="mb-1 text-xs font-semibold text-slate-700">Target Focus</legend>
-        <label className="flex items-center gap-2.5 text-[13px] text-slate-700">
-          <input
-            type="checkbox"
-            checked={config.translateXPosts}
-            onChange={(e) => update('translateXPosts', e.target.checked)}
-            className="h-4 w-4 rounded border-slate-300 accent-blue-700"
-          />
-          <span>X posts &amp; threads</span>
-        </label>
-        <label className="flex items-center gap-2.5 text-[13px] text-slate-700">
-          <input
-            type="checkbox"
-            checked={config.translateXSubtitles}
-            onChange={(e) => update('translateXSubtitles', e.target.checked)}
-            className="h-4 w-4 rounded border-slate-300 accent-blue-700"
-          />
-          <span>X video subtitles</span>
-        </label>
-        <label className="flex items-center gap-2.5 text-[13px] text-slate-700">
-          <input
-            type="checkbox"
-            checked={config.translateYouTubeSubtitles}
-            onChange={(e) => update('translateYouTubeSubtitles', e.target.checked)}
-            className="h-4 w-4 rounded border-slate-300 accent-blue-700"
-          />
-          <span>YouTube subtitles</span>
-        </label>
-        <label className="flex items-center gap-2.5 text-[13px] text-slate-700">
-          <input
-            type="checkbox"
-            checked={config.translateMainBody}
-            onChange={(e) => update('translateMainBody', e.target.checked)}
-            className="h-4 w-4 rounded border-slate-300 accent-blue-700"
-          />
-          <span>Main body text &amp; paragraphs</span>
-        </label>
+      {/* Filtering */}
+      <fieldset className="flex flex-col gap-2 border-t border-slate-100 pt-3">
+        <legend className="mb-0.5 text-xs font-semibold text-slate-700">Filtering Rules</legend>
         <label className="flex items-center gap-2.5 text-[13px] text-slate-700">
           <input
             type="checkbox"
@@ -230,7 +167,7 @@ export function InspectorSidebar({
 
       {/* Inspection & Display */}
       <fieldset className="flex flex-col gap-2 border-t border-slate-100 pt-3">
-        <legend className="mb-0.5 text-xs font-semibold text-slate-700">Inspection &amp; Display</legend>
+        <legend className="mb-0.5 text-xs font-semibold text-slate-700">Display &amp; Diagnostics</legend>
         <label className="flex items-center gap-2.5 text-[13px] text-slate-700">
           <input
             type="checkbox"
@@ -258,7 +195,7 @@ export function InspectorSidebar({
           />
           <span>Enable diagnostic logging</span>
         </label>
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col gap-1 pt-1">
           <div className="flex items-center justify-between text-xs text-slate-600">
             <label htmlFor="subtitle-size-range">Subtitle font size</label>
             <span className="font-mono tabular-nums text-blue-700" data-testid="subtitle-size-readout">

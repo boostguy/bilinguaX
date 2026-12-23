@@ -180,14 +180,14 @@ export function RuleTesterScene({ config }: RuleTesterSceneProps) {
         <div className="mt-5 rounded-lg border border-slate-200 bg-slate-50 p-4">
           <div className="text-[15px] leading-relaxed text-slate-900">{text}</div>
           {result.translatedText ? (
-            <div className="mt-1.5 border-t border-blue-100 pt-1.5 text-[14px] leading-relaxed text-blue-900" lang="zh-Hant">
+            <div className="mt-1.5 border-t border-slate-200/80 pt-1.5 text-[14px] leading-relaxed text-slate-900" lang="zh-Hant">
               {result.translatedText}
             </div>
           ) : (
             <p className="mt-2 text-xs text-amber-800">{result.message}</p>
           )}
           <div className="mt-2 font-mono text-[11px] text-slate-500">
-            {`Appended <${config.appendTag}> · Provider: ${result.provider} · Source: ${result.source}`}
+            {`Appended <div> · Provider: ${result.provider} · Source: ${result.source}`}
           </div>
         </div>
       )}

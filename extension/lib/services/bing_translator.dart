@@ -5,6 +5,7 @@ import '../models/bilinguax_config.dart';
 import 'translator.dart';
 
 /// Bing / Microsoft Translator client targeting Traditional Chinese (`zh-Hant`).
+/// Uses Bing's native JSON array endpoint to translate multiple texts per request.
 class BingTranslator implements TranslatorService {
   String? _cachedToken;
   DateTime? _tokenExpiry;
@@ -45,6 +46,14 @@ class BingTranslator implements TranslatorService {
 
   @override
   Future<String> translateToTraditionalChinese(String text) async {
+    final batch = await translateBatchToTraditionalChinese([text]);
+    return batch.first;
+  }
+
+  @override
+  Future<List<String>> translateBatchToTraditionalChinese(List<String> texts) async {
+    if (texts.isEmpty) return const <String>[];
+
     final token = await _fetchAuthToken();
     final uri = Uri.https(
       'api-edge.cognitive.microsofttranslator.com',
@@ -52,10 +61,13 @@ class BingTranslator implements TranslatorService {
       {'from': 'en', 'to': 'zh-Hant', 'api-version': '3.0'},
     );
 
+    final totalChars = texts.fold<int>(0, (sum, item) => sum + item.length);
+    final payload = texts.map((text) => {'Text': text}).toList();
+
     final watch = Stopwatch()..start();
     BilinguaXLogger.info(
       'bing',
-      'POST /translate (${text.length} chars): "${BilinguaXLogger.snippet(text)}"',
+      'POST /translate BATCH ${texts.length} item(s) ($totalChars chars)',
     );
 
     final response = await http
@@ -65,9 +77,9 @@ class BingTranslator implements TranslatorService {
             'Authorization': 'Bearer $token',
             'Content-Type': 'application/json',
           },
-          body: jsonEncode([{'Text': text}]),
+          body: jsonEncode(payload),
         )
-        .timeout(const Duration(seconds: 6));
+        .timeout(const Duration(seconds: 8));
     watch.stop();
 
     BilinguaXLogger.info(
@@ -86,18 +98,31 @@ class BingTranslator implements TranslatorService {
     }
 
     final decoded = jsonDecode(response.body);
-    if (decoded is List && decoded.isNotEmpty) {
-      final translations = (decoded.first as Map)['translations'];
-      if (translations is List && translations.isNotEmpty) {
-        final translated = (translations.first as Map)['text'];
-        if (translated is String && translated.trim().isNotEmpty) {
-          final result = translated.trim();
-          BilinguaXLogger.info('bing', 'Result: "${BilinguaXLogger.snippet(result)}"');
-          return result;
-        }
-      }
+    if (decoded is! List || decoded.length != texts.length) {
+      throw FormatException(
+        'Unexpected Bing Translator batch shape (${decoded is List ? decoded.length : -1}/${texts.length})',
+      );
     }
 
-    throw const FormatException('Unexpected Bing Translator response shape');
+    final results = <String>[];
+    for (final entry in decoded) {
+      if (entry is Map && entry['translations'] is List) {
+        final translations = entry['translations'] as List;
+        if (translations.isNotEmpty && translations.first is Map) {
+          final translated = (translations.first as Map)['text'];
+          if (translated is String && translated.trim().isNotEmpty) {
+            results.add(translated.trim());
+            continue;
+          }
+        }
+      }
+      throw const FormatException('Missing translation item in Bing batch response');
+    }
+
+    BilinguaXLogger.info(
+      'bing',
+      'BATCH OK: ${results.length} items returned from 1 API request',
+    );
+    return results;
   }
 }
