@@ -17,6 +17,10 @@ import translatorDart from '../../extension/lib/services/translator.dart?raw';
 import googleTranslatorDart from '../../extension/lib/services/google_translator.dart?raw';
 import bingTranslatorDart from '../../extension/lib/services/bing_translator.dart?raw';
 import mutationWatcherDart from '../../extension/lib/observers/mutation_watcher.dart?raw';
+import iconSvg from '../../extension/web/icons/icon.svg?raw';
+import icon16Url from '../../extension/web/icons/icon16.png?url';
+import icon48Url from '../../extension/web/icons/icon48.png?url';
+import icon128Url from '../../extension/web/icons/icon128.png?url';
 
 export interface ExtensionFileEntry {
   path: string;
@@ -197,10 +201,27 @@ export async function downloadExtensionZip(config: BilinguaXConfig): Promise<voi
     root.file(file.path, file.content);
   }
 
-  // Generate clean PNG icons matching Chrome MV3 icon dimensions.
-  const sizes = [16, 48, 128];
-  for (const size of sizes) {
-    const blob = await renderIconPng(size);
+  root.file('web/icons/icon.svg', iconSvg);
+
+  // Include the generated PNG icons matching manifest.json declarations.
+  const iconAssets: Array<{ size: number; url: string }> = [
+    { size: 16, url: icon16Url },
+    { size: 48, url: icon48Url },
+    { size: 128, url: icon128Url },
+  ];
+  for (const { size, url } of iconAssets) {
+    let blob: Blob | null = null;
+    try {
+      const response = await fetch(url);
+      if (response.ok) {
+        blob = await response.blob();
+      }
+    } catch {
+      blob = null;
+    }
+    if (!blob) {
+      blob = await renderIconPng(size);
+    }
     if (blob) {
       root.file(`web/icons/icon${size}.png`, blob);
     }

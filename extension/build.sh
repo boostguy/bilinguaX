@@ -17,9 +17,13 @@ cp web/popup.html "$OUT_DIR/popup.html"
 cp web/popup.css "$OUT_DIR/popup.css"
 cp web/content_styles.css "$OUT_DIR/content_styles.css"
 
-if [ -d "web/icons" ]; then
-  cp web/icons/*.png "$OUT_DIR/icons/" 2>/dev/null || true
-fi
+for size in 16 48 128; do
+  if [ ! -f "web/icons/icon${size}.png" ]; then
+    echo "Error: Missing required icon web/icons/icon${size}.png" >&2
+    exit 1
+  fi
+  cp "web/icons/icon${size}.png" "$OUT_DIR/icons/icon${size}.png"
+done
 
 echo "BilinguaX built cleanly into ./$OUT_DIR"
 echo "Load ./$OUT_DIR in Chrome via chrome://extensions (Developer mode -> Load unpacked)."
