@@ -12,7 +12,7 @@
         <h1>BilinguaX</h1>
         <label class="switch">
           <input id="enabledToggle" type="checkbox" checked />
-          <span>Active</span>
+          <span>Auto</span>
         </label>
       </header>
 
@@ -46,9 +46,10 @@
         <label><input id="ytSubtitlesCheck" type="checkbox" checked /> YouTube subtitles</label>
         <label><input id="mainBodyCheck" type="checkbox" checked /> Main body paragraphs</label>
         <label><input id="skipUiCheck" type="checkbox" checked /> Exclude UI components</label>
+        <label class="divider-check"><input id="loggingCheck" type="checkbox" /> Enable diagnostic logging</label>
       </section>
 
-      <button id="saveButton" class="primary">Apply to Current Tab</button>
+      <button id="actionButton" class="primary">Translate</button>
       <p id="statusText" class="status"></p>
     </main>
     <script src="popup.dart.js"></script>

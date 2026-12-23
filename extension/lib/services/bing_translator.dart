@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import '../core/logger.dart';
 import '../models/bilinguax_config.dart';
 import 'translator.dart';
 
@@ -14,11 +15,20 @@ class BingTranslator implements TranslatorService {
   Future<String> _fetchAuthToken() async {
     final now = DateTime.now();
     if (_cachedToken != null && _tokenExpiry != null && now.isBefore(_tokenExpiry!)) {
+      BilinguaXLogger.info('bing', 'Reusing cached Edge auth token');
       return _cachedToken!;
     }
 
+    final watch = Stopwatch()..start();
     final authUri = Uri.parse('https://edge.microsoft.com/translate/auth');
+    BilinguaXLogger.info('bing', 'Fetching Edge auth token...');
     final response = await http.get(authUri).timeout(const Duration(seconds: 6));
+    watch.stop();
+
+    BilinguaXLogger.info(
+      'bing',
+      'Auth HTTP ${response.statusCode} in ${watch.elapsedMilliseconds}ms',
+    );
     if (response.statusCode != 200) {
       throw StateError('Bing auth returned HTTP ${response.statusCode}');
     }
@@ -42,6 +52,12 @@ class BingTranslator implements TranslatorService {
       {'from': 'en', 'to': 'zh-Hant', 'api-version': '3.0'},
     );
 
+    final watch = Stopwatch()..start();
+    BilinguaXLogger.info(
+      'bing',
+      'POST /translate (${text.length} chars): "${BilinguaXLogger.snippet(text)}"',
+    );
+
     final response = await http
         .post(
           uri,
@@ -52,8 +68,15 @@ class BingTranslator implements TranslatorService {
           body: jsonEncode([{'Text': text}]),
         )
         .timeout(const Duration(seconds: 6));
+    watch.stop();
+
+    BilinguaXLogger.info(
+      'bing',
+      'HTTP ${response.statusCode} in ${watch.elapsedMilliseconds}ms (${response.body.length} bytes)',
+    );
 
     if (response.statusCode == 401) {
+      BilinguaXLogger.warn('bing', 'Token expired (401); clearing cached auth token');
       _cachedToken = null;
       _tokenExpiry = null;
     }
@@ -68,7 +91,9 @@ class BingTranslator implements TranslatorService {
       if (translations is List && translations.isNotEmpty) {
         final translated = (translations.first as Map)['text'];
         if (translated is String && translated.trim().isNotEmpty) {
-          return translated.trim();
+          final result = translated.trim();
+          BilinguaXLogger.info('bing', 'Result: "${BilinguaXLogger.snippet(result)}"');
+          return result;
         }
       }
     }

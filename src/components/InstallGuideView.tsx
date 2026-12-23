@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Download } from 'lucide-react';
 import type { BilinguaXConfig } from '../utils/bilinguaxEngine';
 
@@ -12,6 +13,8 @@ export function InstallGuideView({
   onDownloadZip,
   isDownloading,
 }: InstallGuideViewProps) {
+  const [popupTranslated, setPopupTranslated] = useState(false);
+
   return (
     <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
       <div className="flex flex-col gap-6">
@@ -37,8 +40,8 @@ export function InstallGuideView({
                   The ZIP archive bakes your current Simulator defaults into{' '}
                   <code className="font-mono text-xs text-slate-800">lib/models/bilinguax_config.dart</code>, including{' '}
                   {config.provider === 'google' ? 'Google Translate' : 'Bing Translator'},{' '}
-                  <code className="font-mono text-xs text-slate-800">&lt;{config.appendTag}&gt;</code> append mode, and a{' '}
-                  {config.minWords}-word minimum filter.
+                  <code className="font-mono text-xs text-slate-800">&lt;{config.appendTag}&gt;</code> append mode, a{' '}
+                  {config.minWords}-word minimum filter, and diagnostic logging ({config.enableLogging ? 'on' : 'off'}).
                 </p>
                 <button
                   type="button"
@@ -82,6 +85,15 @@ chmod +x build.sh
         </section>
 
         <section className="rounded-xl border border-slate-200 bg-white p-6">
+          <h3 className="text-sm font-semibold text-slate-900">Diagnosing Translation Issues</h3>
+          <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
+            Turn on <span className="font-medium text-slate-900">Enable diagnostic logging</span> in the popup or Inspector to emit structured{' '}
+            <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-800">[BilinguaX]</code>{' '}
+            traces in DevTools across the popup, page content script, and background service worker (candidate counts, skip reasons, cache hits/misses, HTTP status, and latency).
+          </p>
+        </section>
+
+        <section className="rounded-xl border border-slate-200 bg-white p-6">
           <h3 className="text-sm font-semibold text-slate-900">API Endpoints Used by the Extension</h3>
           <div className="mt-3 divide-y divide-slate-100 text-sm">
             <div className="flex flex-col gap-1 py-3 sm:flex-row sm:items-baseline sm:justify-between">
@@ -107,7 +119,7 @@ chmod +x build.sh
             <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
               <span className="text-base font-bold tracking-tight text-slate-900">BilinguaX</span>
               <span className="text-xs font-medium text-slate-600">
-                {config.enabled ? 'Active' : 'Paused'}
+                {config.enabled ? 'Auto' : 'Manual'}
               </span>
             </div>
 
@@ -148,10 +160,24 @@ chmod +x build.sh
               <div>{config.translateYouTubeSubtitles ? '✓' : '○'} YouTube subtitles</div>
               <div>{config.translateMainBody ? '✓' : '○'} Main body paragraphs</div>
               <div>{config.skipUiComponents ? '✓' : '○'} Exclude UI components</div>
+              <div className="mt-1 border-t border-slate-200 pt-2 text-slate-600">
+                {config.enableLogging ? '✓' : '○'} Enable diagnostic logging
+              </div>
             </div>
 
-            <div className="rounded-md bg-blue-700 px-3 py-2 text-center text-xs font-semibold text-white">
-              Apply to Current Tab
+            <button
+              type="button"
+              onClick={() => setPopupTranslated((prev) => !prev)}
+              className={`rounded-md px-3 py-2 text-center text-xs font-semibold transition-colors ${
+                popupTranslated
+                  ? 'border border-slate-300 bg-white text-slate-900 hover:bg-slate-100'
+                  : 'border border-blue-700 bg-blue-700 text-white hover:bg-blue-800'
+              }`}
+            >
+              {popupTranslated ? 'Show Origin' : 'Translate'}
+            </button>
+            <div className="text-center text-[11px] text-slate-500">
+              {popupTranslated ? 'Translated 4 blocks.' : 'Click to preview button toggle'}
             </div>
           </div>
         </div>

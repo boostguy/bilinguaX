@@ -249,6 +249,15 @@ export function InspectorSidebar({
           />
           <span>Show injected tag hint</span>
         </label>
+        <label className="flex items-center gap-2.5 text-[13px] text-slate-700">
+          <input
+            type="checkbox"
+            checked={config.enableLogging}
+            onChange={(e) => update('enableLogging', e.target.checked)}
+            className="h-4 w-4 rounded border-slate-300 accent-blue-700"
+          />
+          <span>Enable diagnostic logging</span>
+        </label>
         <div className="flex flex-col gap-1.5 pt-1">
           <div className="flex items-center justify-between text-xs text-slate-600">
             <label htmlFor="opacity-range">Translation opacity</label>

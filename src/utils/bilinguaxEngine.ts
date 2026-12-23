@@ -26,6 +26,7 @@ export interface BilinguaXConfig {
   translateYouTubeSubtitles: boolean;
   translateMainBody: boolean;
   skipUiComponents: boolean;
+  enableLogging: boolean;
   highlightSkipped: boolean;
   translationOpacity: number;
   translationFontScale: number;
@@ -43,6 +44,7 @@ export const DEFAULT_CONFIG: BilinguaXConfig = {
   translateYouTubeSubtitles: true,
   translateMainBody: true,
   skipUiComponents: true,
+  enableLogging: false,
   highlightSkipped: false,
   translationOpacity: 88,
   translationFontScale: 94,

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import '../core/logger.dart';
 import '../models/bilinguax_config.dart';
 import 'translator.dart';
 
@@ -18,7 +19,20 @@ class GoogleTranslator implements TranslatorService {
       'q': text,
     });
 
+    final watch = Stopwatch()..start();
+    BilinguaXLogger.info(
+      'google',
+      'GET translate_a/single (${text.length} chars): "${BilinguaXLogger.snippet(text)}"',
+    );
+
     final response = await http.get(uri).timeout(const Duration(seconds: 6));
+    watch.stop();
+
+    BilinguaXLogger.info(
+      'google',
+      'HTTP ${response.statusCode} in ${watch.elapsedMilliseconds}ms (${response.body.length} bytes)',
+    );
+
     if (response.statusCode != 200) {
       throw StateError('Google Translate returned HTTP ${response.statusCode}');
     }
@@ -39,6 +53,7 @@ class GoogleTranslator implements TranslatorService {
     if (result.isEmpty) {
       throw const FormatException('Google Translate returned empty text');
     }
+    BilinguaXLogger.info('google', 'Result: "${BilinguaXLogger.snippet(result)}"');
     return result;
   }
 }

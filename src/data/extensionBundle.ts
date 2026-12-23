@@ -13,6 +13,7 @@ import backgroundDart from '../../extension/web/background.dart?raw';
 import contentScriptDart from '../../extension/web/content_script.dart?raw';
 import configDart from '../../extension/lib/models/bilinguax_config.dart?raw';
 import domFilterDart from '../../extension/lib/core/dom_filter.dart?raw';
+import loggerDart from '../../extension/lib/core/logger.dart?raw';
 import translatorDart from '../../extension/lib/services/translator.dart?raw';
 import googleTranslatorDart from '../../extension/lib/services/google_translator.dart?raw';
 import bingTranslatorDart from '../../extension/lib/services/bing_translator.dart?raw';
@@ -61,6 +62,10 @@ export function buildCustomizedConfigDart(base: string, config: BilinguaXConfig)
     .replace(
       'this.skipUiComponents = true,',
       `this.skipUiComponents = ${config.skipUiComponents},`,
+    )
+    .replace(
+      'this.enableLogging = false,',
+      `this.enableLogging = ${config.enableLogging},`,
     )
     .replace('this.translationOpacity = 0.88,', `this.translationOpacity = ${opacity},`)
     .replace('this.translationFontScale = 0.94,', `this.translationFontScale = ${scale},`);
@@ -116,6 +121,12 @@ export function getExtensionFiles(config?: BilinguaXConfig): ExtensionFileEntry[
       language: 'dart',
       content: customizedConfig,
       description: 'Sound null-safe configuration model synced with Studio defaults',
+    },
+    {
+      path: 'lib/core/logger.dart',
+      language: 'dart',
+      content: loggerDart,
+      description: 'Optional diagnostic logger gated by enableLogging flag',
     },
     {
       path: 'web/popup.dart',

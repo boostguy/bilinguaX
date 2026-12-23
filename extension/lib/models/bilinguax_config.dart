@@ -35,6 +35,7 @@ class BilinguaXConfig {
     this.translateYouTubeSubtitles = true,
     this.translateMainBody = true,
     this.skipUiComponents = true,
+    this.enableLogging = false,
     this.translationOpacity = 0.88,
     this.translationFontScale = 0.94,
   });
@@ -49,8 +50,41 @@ class BilinguaXConfig {
   final bool translateYouTubeSubtitles;
   final bool translateMainBody;
   final bool skipUiComponents;
+  final bool enableLogging;
   final double translationOpacity;
   final double translationFontScale;
+
+  BilinguaXConfig copyWith({
+    bool? enabled,
+    TranslateProvider? provider,
+    AppendTag? appendTag,
+    int? minWords,
+    bool? allowShortSubtitles,
+    bool? translateXPosts,
+    bool? translateXSubtitles,
+    bool? translateYouTubeSubtitles,
+    bool? translateMainBody,
+    bool? skipUiComponents,
+    bool? enableLogging,
+    double? translationOpacity,
+    double? translationFontScale,
+  }) {
+    return BilinguaXConfig(
+      enabled: enabled ?? this.enabled,
+      provider: provider ?? this.provider,
+      appendTag: appendTag ?? this.appendTag,
+      minWords: minWords ?? this.minWords,
+      allowShortSubtitles: allowShortSubtitles ?? this.allowShortSubtitles,
+      translateXPosts: translateXPosts ?? this.translateXPosts,
+      translateXSubtitles: translateXSubtitles ?? this.translateXSubtitles,
+      translateYouTubeSubtitles: translateYouTubeSubtitles ?? this.translateYouTubeSubtitles,
+      translateMainBody: translateMainBody ?? this.translateMainBody,
+      skipUiComponents: skipUiComponents ?? this.skipUiComponents,
+      enableLogging: enableLogging ?? this.enableLogging,
+      translationOpacity: translationOpacity ?? this.translationOpacity,
+      translationFontScale: translationFontScale ?? this.translationFontScale,
+    );
+  }
 
   Map<String, Object> toMap() => {
         'enabled': enabled,
@@ -63,6 +97,7 @@ class BilinguaXConfig {
         'translateYouTubeSubtitles': translateYouTubeSubtitles,
         'translateMainBody': translateMainBody,
         'skipUiComponents': skipUiComponents,
+        'enableLogging': enableLogging,
         'translationOpacity': translationOpacity,
         'translationFontScale': translationFontScale,
       };
@@ -92,6 +127,7 @@ class BilinguaXConfig {
           raw['translateMainBody'] is bool ? raw['translateMainBody'] as bool : true,
       skipUiComponents:
           raw['skipUiComponents'] is bool ? raw['skipUiComponents'] as bool : true,
+      enableLogging: raw['enableLogging'] is bool ? raw['enableLogging'] as bool : false,
       translationOpacity: parsedOp,
       translationFontScale: parsedScale,
     );
