@@ -111,14 +111,16 @@ export function XFeedScene({ config }: XFeedSceneProps) {
                         className="aspect-video w-full object-cover opacity-85"
                       />
                       <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/55 to-transparent px-4 pb-3 pt-10 text-center">
-                        <BilingualBlock
-                          original={post.subtitle.en}
-                          translated={subZh}
-                          decision={subDecision}
-                          config={config}
-                          variant="subtitle"
-                          sourceTag="span"
-                        />
+                        <div className="mx-auto max-w-xl rounded-md bg-black/65 px-3.5 py-2 backdrop-blur-xs">
+                          <BilingualBlock
+                            original={post.subtitle.en}
+                            translated={subZh}
+                            decision={subDecision}
+                            config={config}
+                            variant="subtitle"
+                            sourceTag="span"
+                          />
+                        </div>
                       </div>
                     </div>
                   )}

@@ -258,7 +258,24 @@ export function InspectorSidebar({
           />
           <span>Enable diagnostic logging</span>
         </label>
-        <div className="flex flex-col gap-1.5 pt-1">
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center justify-between text-xs text-slate-600">
+            <label htmlFor="subtitle-size-range">Subtitle font size</label>
+            <span className="font-mono tabular-nums text-blue-700" data-testid="subtitle-size-readout">
+              {config.subtitleFontSize}px
+            </span>
+          </div>
+          <input
+            id="subtitle-size-range"
+            type="range"
+            min={14}
+            max={36}
+            value={config.subtitleFontSize}
+            onChange={(e) => update('subtitleFontSize', Number(e.target.value))}
+            className="h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-slate-200 accent-blue-700"
+          />
+        </div>
+        <div className="flex flex-col gap-1">
           <div className="flex items-center justify-between text-xs text-slate-600">
             <label htmlFor="opacity-range">Translation opacity</label>
             <span className="font-mono tabular-nums">{config.translationOpacity}%</span>
@@ -273,7 +290,7 @@ export function InspectorSidebar({
             className="h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-slate-200 accent-blue-700"
           />
         </div>
-        <div className="flex flex-col gap-1.5">
+        <div className="flex flex-col gap-1">
           <div className="flex items-center justify-between text-xs text-slate-600">
             <label htmlFor="scale-range">Translation size</label>
             <span className="font-mono tabular-nums">{config.translationFontScale}%</span>

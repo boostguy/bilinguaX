@@ -34,18 +34,22 @@ export function BilingualBlock({
   const baseTranslationPx =
     variant === 'heading'
       ? 19
-      : variant === 'subtitle'
-        ? 15.5
-        : variant === 'blockquote'
-          ? 14.5
-          : variant === 'inline-label'
-            ? 12
-            : 14.5;
+      : variant === 'blockquote'
+        ? 14.5
+        : variant === 'inline-label'
+          ? 12
+          : 14.5;
 
-  const translationStyle = {
-    opacity: config.translationOpacity / 100,
-    fontSize: `${(baseTranslationPx * (config.translationFontScale / 100)).toFixed(1)}px`,
-  };
+  const translationStyle =
+    variant === 'subtitle'
+      ? {
+          opacity: 1,
+          fontSize: `${config.subtitleFontSize}px`,
+        }
+      : {
+          opacity: config.translationOpacity / 100,
+          fontSize: `${(baseTranslationPx * (config.translationFontScale / 100)).toFixed(1)}px`,
+        };
 
   const renderSource = () => {
     switch (sourceTag) {
@@ -81,7 +85,7 @@ export function BilingualBlock({
           data-bilinguax-appended={TranslationTag}
           className={
             variant === 'subtitle'
-              ? 'mt-1 leading-snug text-amber-200 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]'
+              ? 'mt-1.5 block font-medium leading-[1.35] text-amber-200 [text-shadow:0_1px_4px_rgba(0,0,0,0.92)]'
               : 'mt-1.5 border-t border-blue-100 pt-1.5 font-normal leading-relaxed text-blue-900'
           }
           style={translationStyle}

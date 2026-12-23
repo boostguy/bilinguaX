@@ -36,6 +36,7 @@ class BilinguaXConfig {
     this.translateMainBody = true,
     this.skipUiComponents = true,
     this.enableLogging = false,
+    this.subtitleFontSize = 24,
     this.translationOpacity = 0.88,
     this.translationFontScale = 0.94,
   });
@@ -51,6 +52,7 @@ class BilinguaXConfig {
   final bool translateMainBody;
   final bool skipUiComponents;
   final bool enableLogging;
+  final int subtitleFontSize;
   final double translationOpacity;
   final double translationFontScale;
 
@@ -66,6 +68,7 @@ class BilinguaXConfig {
     bool? translateMainBody,
     bool? skipUiComponents,
     bool? enableLogging,
+    int? subtitleFontSize,
     double? translationOpacity,
     double? translationFontScale,
   }) {
@@ -81,6 +84,7 @@ class BilinguaXConfig {
       translateMainBody: translateMainBody ?? this.translateMainBody,
       skipUiComponents: skipUiComponents ?? this.skipUiComponents,
       enableLogging: enableLogging ?? this.enableLogging,
+      subtitleFontSize: subtitleFontSize ?? this.subtitleFontSize,
       translationOpacity: translationOpacity ?? this.translationOpacity,
       translationFontScale: translationFontScale ?? this.translationFontScale,
     );
@@ -98,6 +102,7 @@ class BilinguaXConfig {
         'translateMainBody': translateMainBody,
         'skipUiComponents': skipUiComponents,
         'enableLogging': enableLogging,
+        'subtitleFontSize': subtitleFontSize,
         'translationOpacity': translationOpacity,
         'translationFontScale': translationFontScale,
       };
@@ -105,6 +110,8 @@ class BilinguaXConfig {
   factory BilinguaXConfig.fromMap(Map<Object?, Object?> raw) {
     final minRaw = raw['minWords'];
     final parsedMin = minRaw is num ? minRaw.toInt().clamp(1, 15) : 5;
+    final subSizeRaw = raw['subtitleFontSize'];
+    final parsedSubSize = subSizeRaw is num ? subSizeRaw.toInt().clamp(14, 36) : 24;
     final opRaw = raw['translationOpacity'];
     final parsedOp = opRaw is num ? opRaw.toDouble().clamp(0.4, 1.0) : 0.88;
     final scaleRaw = raw['translationFontScale'];
@@ -128,6 +135,7 @@ class BilinguaXConfig {
       skipUiComponents:
           raw['skipUiComponents'] is bool ? raw['skipUiComponents'] as bool : true,
       enableLogging: raw['enableLogging'] is bool ? raw['enableLogging'] as bool : false,
+      subtitleFontSize: parsedSubSize,
       translationOpacity: parsedOp,
       translationFontScale: parsedScale,
     );

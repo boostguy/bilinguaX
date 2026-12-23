@@ -41,7 +41,7 @@ export function InstallGuideView({
                   <code className="font-mono text-xs text-slate-800">lib/models/bilinguax_config.dart</code>, including{' '}
                   {config.provider === 'google' ? 'Google Translate' : 'Bing Translator'},{' '}
                   <code className="font-mono text-xs text-slate-800">&lt;{config.appendTag}&gt;</code> append mode, a{' '}
-                  {config.minWords}-word minimum filter, and diagnostic logging ({config.enableLogging ? 'on' : 'off'}).
+                  {config.minWords}-word minimum filter, {config.subtitleFontSize}px subtitles, and diagnostic logging ({config.enableLogging ? 'on' : 'off'}).
                 </p>
                 <button
                   type="button"
@@ -150,6 +150,21 @@ chmod +x build.sh
                 <div
                   className="h-1.5 rounded-full bg-blue-700"
                   style={{ width: `${((config.minWords - 1) / 14) * 100}%` }}
+                />
+              </div>
+            </div>
+
+            <div className="text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-medium text-slate-600">Subtitle font size</span>
+                <span className="font-mono font-medium text-blue-700 tabular-nums">
+                  {config.subtitleFontSize}px
+                </span>
+              </div>
+              <div className="mt-2 h-1.5 w-full rounded-full bg-slate-200">
+                <div
+                  className="h-1.5 rounded-full bg-blue-700"
+                  style={{ width: `${((config.subtitleFontSize - 14) / 22) * 100}%` }}
                 />
               </div>
             </div>

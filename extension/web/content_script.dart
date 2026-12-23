@@ -6,6 +6,9 @@ import 'package:bilinguax/models/bilinguax_config.dart';
 import 'package:bilinguax/observers/mutation_watcher.dart';
 import 'package:web/web.dart' as web;
 
+@JS('chrome.runtime.id')
+external String? get _runtimeId;
+
 @JS('chrome.runtime.sendMessage')
 external JSPromise<JSAny?> _sendMessage(JSAny? payload);
 
@@ -19,8 +22,38 @@ BilinguaXConfig _config = const BilinguaXConfig();
 late final MutationWatcher _watcher;
 bool _isScanning = false;
 bool _isTranslated = false;
+bool _contextInvalidated = false;
+
+bool _isExtensionContextValid() {
+  if (_contextInvalidated) return false;
+  try {
+    return _runtimeId != null && _runtimeId!.isNotEmpty;
+  } catch (_) {
+    return false;
+  }
+}
+
+bool _isInvalidatedError(Object err) {
+  return err.toString().toLowerCase().contains('extension context invalidated');
+}
+
+void _handleContextInvalidated([Object? err]) {
+  if (_contextInvalidated) return;
+  _contextInvalidated = true;
+  _watcher.stop();
+  BilinguaXLogger.warn(
+    'content',
+    'Extension context invalidated (extension was reloaded). '
+        'Stopped observer — refresh this tab to resume BilinguaX.'
+        '${err != null ? " ($err)" : ""}',
+  );
+}
 
 Future<BilinguaXConfig> _loadConfig() async {
+  if (!_isExtensionContextValid()) {
+    _handleContextInvalidated();
+    return const BilinguaXConfig();
+  }
   try {
     final result = await _storageGet(const BilinguaXConfig().toMap().jsify()).toDart;
     final raw = result?.dartify();
@@ -28,12 +61,20 @@ Future<BilinguaXConfig> _loadConfig() async {
       return BilinguaXConfig.fromMap(raw);
     }
   } catch (err) {
-    BilinguaXLogger.warn('content', 'Storage unavailable, using defaults: $err');
+    if (_isInvalidatedError(err)) {
+      _handleContextInvalidated(err);
+    } else {
+      BilinguaXLogger.warn('content', 'Storage unavailable, using defaults: $err');
+    }
   }
   return const BilinguaXConfig();
 }
 
 Future<String?> _requestTranslation(String text, TranslateProvider provider) async {
+  if (!_isExtensionContextValid()) {
+    _handleContextInvalidated();
+    return null;
+  }
   try {
     final res = await _sendMessage({
       'action': 'translate',
@@ -55,6 +96,10 @@ Future<String?> _requestTranslation(String text, TranslateProvider provider) asy
       'Translation response failed [${provider.id}]: $map',
     );
   } catch (err) {
+    if (_isInvalidatedError(err)) {
+      _handleContextInvalidated(err);
+      return null;
+    }
     BilinguaXLogger.error('content', 'sendMessage(translate) threw an error', err);
     return null;
   }
@@ -64,6 +109,7 @@ Future<String?> _requestTranslation(String text, TranslateProvider provider) asy
 void _appendTranslation(web.Element source, String translatedText) {
   if (source.querySelector('.${DomFilter.translationClass}') != null) return;
 
+  final isSubtitle = DomFilter.isSubtitleNode(source);
   final tag = _config.appendTag.tagName;
   final node = web.document.createElement(tag)
     ..className = DomFilter.translationClass
@@ -72,12 +118,14 @@ void _appendTranslation(web.Element source, String translatedText) {
   if (node is web.HTMLElement) {
     node.setAttribute('lang', 'zh-Hant');
     node.setAttribute('data-bilinguax-provider', _config.provider.id);
-    node.style.opacity = _config.translationOpacity.toStringAsFixed(2);
-    node.style.fontSize = '${(_config.translationFontScale * 100).round()}%';
+    node.style.opacity = isSubtitle ? '1' : _config.translationOpacity.toStringAsFixed(2);
+    node.style.fontSize = isSubtitle
+        ? '${_config.subtitleFontSize}px'
+        : '${(_config.translationFontScale * 100).round()}%';
   }
 
   // Never replace the original English words; append cleanly directly beneath.
-  if (DomFilter.isSubtitleNode(source)) {
+  if (isSubtitle) {
     node.classList.add('bilinguax-subtitle');
     source.parentElement?.appendChild(node);
   } else {
@@ -108,6 +156,10 @@ int _clearInjectedNodes() {
 }
 
 Future<int> _scanPage({String trigger = 'auto'}) async {
+  if (!_isExtensionContextValid()) {
+    _handleContextInvalidated();
+    return 0;
+  }
   if (_isScanning || !_config.enabled) {
     BilinguaXLogger.info(
       'content',
@@ -133,6 +185,11 @@ Future<int> _scanPage({String trigger = 'auto'}) async {
     );
 
     for (final element in candidates) {
+      if (!_isExtensionContextValid()) {
+        _handleContextInvalidated();
+        break;
+      }
+
       final verdict = DomFilter.evaluate(element, _config);
       final rawText = (element.textContent ?? '').trim();
 
@@ -153,6 +210,10 @@ Future<int> _scanPage({String trigger = 'auto'}) async {
       element.setAttribute(DomFilter.processedAttr, 'true');
 
       final translated = await _requestTranslation(rawText, _config.provider);
+      if (_contextInvalidated) {
+        element.removeAttribute(DomFilter.processedAttr);
+        break;
+      }
       if (translated != null && translated.isNotEmpty) {
         _appendTranslation(element, translated);
         translatedNow += 1;
@@ -172,13 +233,34 @@ Future<int> _scanPage({String trigger = 'auto'}) async {
           'added=$translatedNow failed=$failed skipped=$skipped totalInjected=$totalInjected',
     );
     return totalInjected;
+  } catch (err) {
+    if (_isInvalidatedError(err)) {
+      _handleContextInvalidated(err);
+    } else {
+      BilinguaXLogger.error('content', 'Unexpected scan error ($trigger)', err);
+    }
+    return _countInjectedNodes();
   } finally {
     _isScanning = false;
   }
 }
 
 Future<void> main() async {
+  _watcher = MutationWatcher(
+    onMutation: () {
+      if (!_isExtensionContextValid()) {
+        _handleContextInvalidated();
+        return;
+      }
+      if (!_config.enabled) return;
+      BilinguaXLogger.info('observer', 'DOM mutation detected; triggering rescan');
+      unawaited(_scanPage(trigger: 'mutation'));
+    },
+  );
+
   _config = await _loadConfig();
+  if (_contextInvalidated) return;
+
   BilinguaXLogger.enabled = _config.enableLogging;
   BilinguaXLogger.info(
     'content',
@@ -186,16 +268,12 @@ Future<void> main() async {
         'tag=<${_config.appendTag.tagName}> minWords=${_config.minWords} logging=${_config.enableLogging}',
   );
 
-  _watcher = MutationWatcher(
-    onMutation: () {
-      if (!_config.enabled) return;
-      BilinguaXLogger.info('observer', 'DOM mutation detected; triggering rescan');
-      unawaited(_scanPage(trigger: 'mutation'));
-    },
-  );
-
   _onMessage(
     ((JSAny? message, JSAny? _sender, JSFunction sendResponse) {
+      if (!_isExtensionContextValid()) {
+        _handleContextInvalidated();
+        return false.toJS;
+      }
       final map = (message as JSObject?)?.dartify();
       if (map is! Map) return false.toJS;
 
@@ -217,6 +295,28 @@ Future<void> main() async {
         BilinguaXLogger.enabled = enabled;
         BilinguaXLogger.info('content', 'Diagnostic logging enabled.');
         sendResponse.callAsFunction(null, {'ok': true}.jsify());
+        return false.toJS;
+      }
+
+      if (action == 'setSubtitleSize') {
+        final rawSize = map['subtitleFontSize'];
+        final size = rawSize is num ? rawSize.toInt().clamp(14, 36) : 24;
+        _config = _config.copyWith(subtitleFontSize: size);
+        final subs = web.document.querySelectorAll('.${DomFilter.translationClass}.bilinguax-subtitle');
+        for (var i = 0; i < subs.length; i++) {
+          final el = subs.item(i);
+          if (el is web.HTMLElement) {
+            el.style.fontSize = '${size}px';
+          }
+        }
+        BilinguaXLogger.info(
+          'content',
+          'Updated subtitle font size to ${size}px across ${subs.length} node(s).',
+        );
+        sendResponse.callAsFunction(
+          null,
+          {'ok': true, 'subtitleFontSize': size}.jsify(),
+        );
         return false.toJS;
       }
 
@@ -249,11 +349,16 @@ Future<void> main() async {
         }
 
         _scanPage(trigger: 'popup:$action').then((count) {
+          if (!_isExtensionContextValid()) return;
           sendResponse.callAsFunction(
             null,
             {'ok': true, 'translated': count > 0, 'count': count}.jsify(),
           );
         }).catchError((Object err) {
+          if (_isInvalidatedError(err)) {
+            _handleContextInvalidated(err);
+            return;
+          }
           BilinguaXLogger.error('content', 'Popup-triggered scan failed', err);
           sendResponse.callAsFunction(
             null,

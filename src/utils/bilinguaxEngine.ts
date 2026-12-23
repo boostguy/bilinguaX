@@ -27,6 +27,7 @@ export interface BilinguaXConfig {
   translateMainBody: boolean;
   skipUiComponents: boolean;
   enableLogging: boolean;
+  subtitleFontSize: number;
   highlightSkipped: boolean;
   translationOpacity: number;
   translationFontScale: number;
@@ -45,6 +46,7 @@ export const DEFAULT_CONFIG: BilinguaXConfig = {
   translateMainBody: true,
   skipUiComponents: true,
   enableLogging: false,
+  subtitleFontSize: 24,
   highlightSkipped: false,
   translationOpacity: 88,
   translationFontScale: 94,

@@ -67,6 +67,10 @@ export function buildCustomizedConfigDart(base: string, config: BilinguaXConfig)
       'this.enableLogging = false,',
       `this.enableLogging = ${config.enableLogging},`,
     )
+    .replace(
+      'this.subtitleFontSize = 24,',
+      `this.subtitleFontSize = ${config.subtitleFontSize},`,
+    )
     .replace('this.translationOpacity = 0.88,', `this.translationOpacity = ${opacity},`)
     .replace('this.translationFontScale = 0.94,', `this.translationFontScale = ${scale},`);
 }

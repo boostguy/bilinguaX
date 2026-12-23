@@ -40,6 +40,8 @@ Future<void> main() async {
   final tagSelect = web.document.getElementById('tagSelect') as web.HTMLSelectElement;
   final minWordsInput = web.document.getElementById('minWordsInput') as web.HTMLInputElement;
   final minWordsValue = web.document.getElementById('minWordsValue') as web.HTMLElement;
+  final subtitleSizeInput = web.document.getElementById('subtitleSizeInput') as web.HTMLInputElement;
+  final subtitleSizeValue = web.document.getElementById('subtitleSizeValue') as web.HTMLElement;
   final xPostsCheck = web.document.getElementById('xPostsCheck') as web.HTMLInputElement;
   final xSubtitlesCheck = web.document.getElementById('xSubtitlesCheck') as web.HTMLInputElement;
   final ytSubtitlesCheck = web.document.getElementById('ytSubtitlesCheck') as web.HTMLInputElement;
@@ -74,6 +76,7 @@ Future<void> main() async {
       translateMainBody: mainBodyCheck.checked,
       skipUiComponents: skipUiCheck.checked,
       enableLogging: loggingCheck.checked,
+      subtitleFontSize: int.tryParse(subtitleSizeInput.value) ?? 24,
     );
   }
 
@@ -93,6 +96,8 @@ Future<void> main() async {
   tagSelect.value = config.appendTag.tagName;
   minWordsInput.value = config.minWords.toString();
   minWordsValue.textContent = '${config.minWords} words';
+  subtitleSizeInput.value = config.subtitleFontSize.toString();
+  subtitleSizeValue.textContent = '${config.subtitleFontSize}px';
   xPostsCheck.checked = config.translateXPosts;
   xSubtitlesCheck.checked = config.translateXSubtitles;
   ytSubtitlesCheck.checked = config.translateYouTubeSubtitles;
@@ -129,6 +134,37 @@ Future<void> main() async {
     'input',
     ((web.Event _event) {
       minWordsValue.textContent = '${minWordsInput.value} words';
+    }).toJS,
+  );
+
+  subtitleSizeInput.addEventListener(
+    'input',
+    ((web.Event _event) {
+      subtitleSizeValue.textContent = '${subtitleSizeInput.value}px';
+    }).toJS,
+  );
+
+  Future<void> syncSubtitleSize() async {
+    final size = int.tryParse(subtitleSizeInput.value) ?? 24;
+    await _storageSet(readFormConfig(enabled: enabledToggle.checked).toMap().jsify()).toDart;
+    final tabId = await _getActiveTabId();
+    if (tabId != null) {
+      try {
+        await _tabsSendMessage(
+          tabId,
+          {'action': 'setSubtitleSize', 'subtitleFontSize': size}.jsify(),
+        ).toDart;
+      } catch (_) {
+        // Ignore restricted browser tabs.
+      }
+    }
+    BilinguaXLogger.info('popup', 'Subtitle font size updated to ${size}px');
+  }
+
+  subtitleSizeInput.addEventListener(
+    'change',
+    ((web.Event _event) {
+      unawaited(syncSubtitleSize());
     }).toJS,
   );
 
@@ -225,7 +261,14 @@ Future<void> main() async {
         BilinguaXLogger.warn('popup', 'Translate failed response: $map');
       }
     } catch (err) {
-      statusText.textContent = 'Reload this page or check console.';
+      final msg = err.toString().toLowerCase();
+      if (msg.contains('receiving end does not exist') ||
+          msg.contains('extension context invalidated') ||
+          msg.contains('could not establish connection')) {
+        statusText.textContent = 'Refresh this tab once to connect BilinguaX.';
+      } else {
+        statusText.textContent = 'Reload this page or check console.';
+      }
       BilinguaXLogger.error('popup', 'Action button failed', err);
     } finally {
       actionButton.disabled = false;
