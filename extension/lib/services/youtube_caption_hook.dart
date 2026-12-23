@@ -25,6 +25,7 @@ class YouTubeCaptionHook {
   final TranslateYouTubeCueCallback translateCue;
 
   static const String subtitleClass = 'bilinguax-yt-subtitle';
+  static const String expandedWindowClass = 'bilinguax-yt-expanded';
   static const String _lastTextAttr = 'data-bilinguax-last-yt-sub';
   static const String _pendingAttr = 'data-bilinguax-yt-pending';
   static const String _containerSelector = '.ytp-caption-window-container';
@@ -62,7 +63,15 @@ class YouTubeCaptionHook {
         }
       }
       if (parts.isNotEmpty) {
-        return parts.join('\n').replaceAll(_multiNewlinePattern, '\n').trim();
+        final buf = StringBuffer(parts.first);
+        for (var i = 1; i < parts.length; i++) {
+          final line = parts[i];
+          final isSpeakerBreak =
+              line.startsWith('-') || line.startsWith('—') || line.startsWith('>>');
+          buf.write(isSpeakerBreak ? '\n' : ' ');
+          buf.write(line);
+        }
+        return buf.toString().replaceAll(_multiNewlinePattern, '\n').trim();
       }
     }
 
@@ -102,6 +111,7 @@ class YouTubeCaptionHook {
       node = created;
     }
 
+    captionWindow.classList.add(expandedWindowClass);
     node.setAttribute('data-bilinguax-provider', config.provider.id);
     node.style.opacity = '1';
     node.style.fontSize = '${config.subtitleFontSize}px';
@@ -109,6 +119,7 @@ class YouTubeCaptionHook {
   }
 
   void _removeSubtitle(web.Element captionWindow) {
+    captionWindow.classList.remove(expandedWindowClass);
     captionWindow.removeAttribute(_lastTextAttr);
     captionWindow.removeAttribute(_pendingAttr);
     _findSubtitleNode(captionWindow)?.remove();
@@ -278,10 +289,13 @@ class YouTubeCaptionHook {
     for (var i = nodes.length - 1; i >= 0; i--) {
       nodes.item(i)?.parentNode?.removeChild(nodes.item(i)!);
     }
-    final tracked = document.querySelectorAll('[$_lastTextAttr], [$_pendingAttr]');
+    final tracked = document.querySelectorAll(
+      '[$_lastTextAttr], [$_pendingAttr], .$expandedWindowClass',
+    );
     for (var i = 0; i < tracked.length; i++) {
       final el = tracked.item(i);
       if (el is web.Element) {
+        el.classList.remove(expandedWindowClass);
         el.removeAttribute(_lastTextAttr);
         el.removeAttribute(_pendingAttr);
       }

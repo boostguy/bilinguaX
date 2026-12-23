@@ -616,6 +616,7 @@ Future<void> main() async {
       final list = await _requestBatchTranslation([text], _config.provider);
       return list != null && list.isNotEmpty ? list.first : null;
     },
+    translateBatch: (texts) => _requestBatchTranslation(texts, _config.provider),
   );
 
   _ytCaptionHook = YouTubeCaptionHook(

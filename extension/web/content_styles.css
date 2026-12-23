@@ -31,8 +31,24 @@
   width: fit-content;
   max-width: 100%;
   margin: 0.25em auto 0 auto;
+  box-sizing: border-box;
   pointer-events: none;
   white-space: pre-wrap;
+}
+
+/* YouTube assigns fixed inline height + overflow: hidden on rollup caption windows
+   (e.g. style="overflow: hidden; height: 44px; bottom: 2%;"), which clips the
+   appended bilingual line completely out of view. Expand upward safely. */
+.ytp-caption-window-container .caption-window.bilinguax-yt-expanded,
+.ytp-caption-window-container .caption-window:has(.bilinguax-yt-subtitle) {
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  overflow: visible !important;
+}
+
+.ytp-caption-window-container:has(.bilinguax-yt-subtitle) {
+  overflow: visible !important;
 }
 
 video::cue(.bilinguax-zh) {
