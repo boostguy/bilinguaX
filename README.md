@@ -65,6 +65,7 @@ Targets main article containers (`<main>`, `<article>`, `[role="main"]`) while i
 
 ```text
 .
+├── .github/workflows/release.yml        # CI build & GitHub Release zip publisher
 ├── docs/                                # Demo screenshots used in this README
 └── extension/                           # Pure Dart 3 Chrome Extension (MV3)
     ├── Makefile                         # Build, zip, crx, and clean targets
@@ -122,6 +123,10 @@ make help   # List available targets
 3. Click **Load unpacked** and select `extension/dist/`
 
 After rebuilding later, click the reload icon on the BilinguaX card in `chrome://extensions`.
+
+### Automated GitHub Releases
+
+Push a version tag (e.g. `git tag v1.1.21 && git push origin v1.1.21`) or trigger the **Release** workflow manually in the GitHub **Actions** tab. The workflow runs `dart analyze`, compiles the MV3 bundles without source maps or `.deps` files, asserts no debug metadata leaked into the archive, and publishes `bilinguaX-vX.Y.Z.zip` to the matching GitHub Release.
 
 > **Why does Dart compile to JS?**  
 > Chrome Manifest V3 runs JavaScript in service workers and content scripts. BilinguaX is authored entirely in sound null-safe **Dart 3** with zero hand-authored `.js` or `.ts` files, and compiled to optimized bundles (`dist/*.dart.js`) with `dart compile js -O2 --no-source-maps`.
