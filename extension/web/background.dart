@@ -1,6 +1,7 @@
 import 'dart:js_interop';
 import 'package:bilinguax/core/logger.dart';
 import 'package:bilinguax/models/bilinguax_config.dart';
+import 'package:bilinguax/services/daily_stats.dart';
 import 'package:bilinguax/services/translation_cache.dart';
 import 'package:bilinguax/services/translator.dart';
 
@@ -14,12 +15,18 @@ external JSPromise<JSObject?> _localStorageGet(JSAny? keys);
 external JSPromise<JSAny?> _localStorageSet(JSAny? items);
 
 const String _shortCacheStorageKey = 'bilinguax_short_cache_v1';
+const String _dailyStatsStorageKey = 'bilinguax_daily_stats_v1';
 
 final TranslationCache _cache = TranslationCache(
   shortMaxEntries: 1000,
   longMaxEntries: 500,
   loadShort: _loadShortCache,
   saveShort: _saveShortCache,
+);
+
+final DailyStats _stats = DailyStats(
+  load: _loadDailyStats,
+  save: _saveDailyStats,
 );
 
 final Map<TranslateProvider, TranslatorService> _translators =
@@ -47,6 +54,37 @@ Future<void> _saveShortCache(Map<String, String> entries) async {
   await _localStorageSet({_shortCacheStorageKey: entries}.jsify()).toDart;
 }
 
+Future<Map<String, Object?>?> _loadDailyStats() async {
+  final res = await _localStorageGet([_dailyStatsStorageKey].jsify()).toDart;
+  final raw = res?.dartify();
+  if (raw is! Map) return null;
+  final stored = raw[_dailyStatsStorageKey];
+  if (stored is! Map) return null;
+
+  final out = <String, Object?>{};
+  for (final entry in stored.entries) {
+    if (entry.key is String) {
+      out[entry.key as String] = entry.value;
+    }
+  }
+  return out;
+}
+
+Future<void> _saveDailyStats(Map<String, Object?> data) async {
+  await _localStorageSet({_dailyStatsStorageKey: data}.jsify()).toDart;
+}
+
+Map<String, Object> _statsResponsePayload() {
+  return {
+    'ok': true,
+    'stats': _stats.snapshotMap(),
+    'shortCacheSize': _cache.shortSize,
+    'shortCacheMax': _cache.shortMaxEntries,
+    'longCacheSize': _cache.longSize,
+    'longCacheMax': _cache.longMaxEntries,
+  };
+}
+
 TranslatorService _getTranslator(TranslateProvider provider) {
   return _translators.putIfAbsent(provider, () => createTranslator(provider));
 }
@@ -57,11 +95,13 @@ Future<Map<String, Object>> _handleBatch(
 ) async {
   final watch = Stopwatch()..start();
   await _cache.ensureLoaded();
+  await _stats.ensureLoaded();
 
   final results = List<String?>.filled(rawTexts.length, null);
   final uncachedUnique = <String>[];
   final uncachedNormalizedKeys = <String>{};
-  var cachedCount = 0;
+  var shortCacheHits = 0;
+  var longCacheHits = 0;
 
   for (var i = 0; i < rawTexts.length; i++) {
     final text = rawTexts[i].trim();
@@ -69,7 +109,11 @@ Future<Map<String, Object>> _handleBatch(
     final cached = _cache.get(provider, text);
     if (cached != null) {
       results[i] = cached;
-      cachedCount += 1;
+      if (_cache.isShortPhrase(text)) {
+        shortCacheHits += 1;
+      } else {
+        longCacheHits += 1;
+      }
     } else {
       final normKey = _cache.normalizeKey(provider, text);
       if (normKey.isNotEmpty && uncachedNormalizedKeys.add(normKey)) {
@@ -88,9 +132,13 @@ Future<Map<String, Object>> _handleBatch(
 
   final translator = _getTranslator(provider);
   var apiCalls = 0;
+  var charsSent = 0;
 
   for (final chunk in chunks) {
     apiCalls += 1;
+    for (final item in chunk) {
+      charsSent += item.length;
+    }
     final translatedChunk = await translator.translateBatchToTraditionalChinese(chunk);
     for (var j = 0; j < chunk.length; j++) {
       _cache.put(provider, chunk[j], translatedChunk[j]);
@@ -104,14 +152,26 @@ Future<Map<String, Object>> _handleBatch(
     results[i] = _cache.get(provider, text);
   }
 
+  final cachedCount = shortCacheHits + longCacheHits;
+  _stats.recordBatch(
+    provider: provider,
+    apiCalls: apiCalls,
+    translatedItems: uncachedUnique.length,
+    charsSent: charsSent,
+    shortCacheHits: shortCacheHits,
+    longCacheHits: longCacheHits,
+  );
+
   watch.stop();
   BilinguaXLogger.info(
     'background',
     'BATCH [${provider.id}] requested=${rawTexts.length} cached=$cachedCount '
-        'uniqueMiss=${uncachedUnique.length} apiCalls=$apiCalls '
+        '(short=$shortCacheHits long=$longCacheHits) '
+        'uniqueMiss=${uncachedUnique.length} apiCalls=$apiCalls chars=$charsSent '
         'in ${watch.elapsedMilliseconds}ms '
-        '(short=${_cache.shortSize}/${_cache.shortMaxEntries} '
-        'long=${_cache.longSize}/${_cache.longMaxEntries})',
+        '(cache: short=${_cache.shortSize}/${_cache.shortMaxEntries} '
+        'long=${_cache.longSize}/${_cache.longMaxEntries}; '
+        'today: api=${_stats.apiRequests} hit=${_stats.hitRatePercent}%)',
   );
 
   return {
@@ -139,6 +199,24 @@ void main() {
         return false.toJS;
       }
 
+      if (action == 'getDailyStats') {
+        Future.wait([_cache.ensureLoaded(), _stats.ensureLoaded()]).then((_) {
+          sendResponse.callAsFunction(null, _statsResponsePayload().jsify());
+        }).catchError((Object err) {
+          sendResponse.callAsFunction(null, {'ok': false, 'error': err.toString()}.jsify());
+        });
+        return true.toJS;
+      }
+
+      if (action == 'resetDailyStats') {
+        _stats.resetToday().then((_) {
+          sendResponse.callAsFunction(null, _statsResponsePayload().jsify());
+        }).catchError((Object err) {
+          sendResponse.callAsFunction(null, {'ok': false, 'error': err.toString()}.jsify());
+        });
+        return true.toJS;
+      }
+
       if (action == 'translateBatch') {
         final rawList = map['texts'];
         final provider = TranslateProvider.fromId(map['provider'] as String?);
@@ -154,6 +232,7 @@ void main() {
         _handleBatch(texts, provider).then((payload) {
           sendResponse.callAsFunction(null, payload.jsify());
         }).catchError((Object err) {
+          _stats.recordError();
           BilinguaXLogger.error('background', 'BATCH FAILED [${provider.id}]', err);
           sendResponse.callAsFunction(
             null,
@@ -189,6 +268,7 @@ void main() {
           }.jsify(),
         );
       }).catchError((Object err) {
+        _stats.recordError();
         BilinguaXLogger.error('background', 'FAILED [${provider.id}]', err);
         sendResponse.callAsFunction(
           null,

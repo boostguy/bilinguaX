@@ -62,6 +62,74 @@ Future<void> main() async {
   final saveRulesBtn = web.document.getElementById('saveRulesBtn') as web.HTMLButtonElement;
   final actionButton = web.document.getElementById('actionButton') as web.HTMLButtonElement;
   final statusText = web.document.getElementById('statusText') as web.HTMLElement;
+  final statsSummaryText = web.document.getElementById('statsSummaryText') as web.HTMLElement;
+  final statApiRequests = web.document.getElementById('statApiRequests') as web.HTMLElement;
+  final statCacheHits = web.document.getElementById('statCacheHits') as web.HTMLElement;
+  final statHitRate = web.document.getElementById('statHitRate') as web.HTMLElement;
+  final statHitBreakdown = web.document.getElementById('statHitBreakdown') as web.HTMLElement;
+  final statCharsSent = web.document.getElementById('statCharsSent') as web.HTMLElement;
+  final statProviders = web.document.getElementById('statProviders') as web.HTMLElement;
+  final statCacheStored = web.document.getElementById('statCacheStored') as web.HTMLElement;
+  final statErrors = web.document.getElementById('statErrors') as web.HTMLElement;
+  final resetStatsBtn = web.document.getElementById('resetStatsBtn') as web.HTMLButtonElement;
+
+  int readStatInt(Map<Object?, Object?> map, String key) {
+    final val = map[key];
+    if (val is int) return val;
+    if (val is num) return val.toInt();
+    return 0;
+  }
+
+  String formatCompact(int n) {
+    if (n >= 10000) return '${(n / 1000).toStringAsFixed(1)}k';
+    final s = n.toString();
+    if (s.length <= 3) return s;
+    final buf = StringBuffer();
+    for (var i = 0; i < s.length; i++) {
+      if (i > 0 && (s.length - i) % 3 == 0) buf.write(',');
+      buf.write(s[i]);
+    }
+    return buf.toString();
+  }
+
+  void renderDailyStats(Map<Object?, Object?> payload) {
+    final stats = payload['stats'];
+    if (stats is! Map) return;
+    final api = readStatInt(stats, 'apiRequests');
+    final hits = readStatInt(stats, 'cacheHits');
+    final rate = readStatInt(stats, 'hitRatePercent');
+    final shortHits = readStatInt(stats, 'shortCacheHits');
+    final longHits = readStatInt(stats, 'longCacheHits');
+    final chars = readStatInt(stats, 'charsSent');
+    final google = readStatInt(stats, 'googleRequests');
+    final bing = readStatInt(stats, 'bingRequests');
+    final errors = readStatInt(stats, 'errors');
+    final shortStored = readStatInt(payload, 'shortCacheSize');
+    final longStored = readStatInt(payload, 'longCacheSize');
+
+    statsSummaryText.textContent = '$api API · $rate% hit';
+    statApiRequests.textContent = formatCompact(api);
+    statCacheHits.textContent = formatCompact(hits);
+    statHitRate.textContent = '$rate%';
+    statHitBreakdown.textContent = '$shortHits / $longHits';
+    statCharsSent.textContent = formatCompact(chars);
+    statProviders.textContent = '$google / $bing';
+    statCacheStored.textContent = '$shortStored S · $longStored L';
+    statErrors.textContent = errors.toString();
+    statErrors.className = errors > 0 ? 'mono stat-err' : 'mono';
+  }
+
+  Future<void> refreshDailyStats() async {
+    try {
+      final res = await _runtimeSendMessage({'action': 'getDailyStats'}.jsify()).toDart;
+      final map = res?.dartify();
+      if (map is Map && map['ok'] == true) {
+        renderDailyStats(map);
+      }
+    } catch (_) {
+      // Background worker may not be awake yet.
+    }
+  }
 
   var isTranslated = false;
   var currentHost = '';
@@ -152,6 +220,7 @@ Future<void> main() async {
 
   BilinguaXLogger.enabled = loaded.enableLogging;
   applyConfigToForm(loaded);
+  unawaited(refreshDailyStats());
 
   final tab = await _getActiveTab();
   if (tab != null) {
@@ -419,6 +488,7 @@ Future<void> main() async {
             ? 'Translated $count blocks.'
             : 'No eligible text found.';
         BilinguaXLogger.info('popup', 'Translate completed: count=$count');
+        unawaited(refreshDailyStats());
       } else if (map is Map && map['blocked'] == true) {
         setButtonState(false);
         statusText.textContent = 'Domain is blacklisted; translation disabled.';
@@ -426,6 +496,7 @@ Future<void> main() async {
         final err = map is Map ? map['error'] : 'Unknown response';
         statusText.textContent = 'Translation failed: $err';
         BilinguaXLogger.warn('popup', 'Translate failed response: $map');
+        unawaited(refreshDailyStats());
       }
     } catch (err) {
       final msg = err.toString().toLowerCase();
@@ -448,6 +519,24 @@ Future<void> main() async {
     'click',
     ((web.Event _event) {
       unawaited(toggleTranslateOrOrigin());
+    }).toJS,
+  );
+
+  resetStatsBtn.addEventListener(
+    'click',
+    ((web.Event _event) {
+      unawaited(() async {
+        try {
+          final res = await _runtimeSendMessage({'action': 'resetDailyStats'}.jsify()).toDart;
+          final map = res?.dartify();
+          if (map is Map && map['ok'] == true) {
+            renderDailyStats(map);
+            statusText.textContent = 'Daily stats reset.';
+          }
+        } catch (_) {
+          statusText.textContent = 'Could not reset stats.';
+        }
+      }());
     }).toJS,
   );
 }

@@ -20,6 +20,7 @@ import bingTranslatorDart from '../../extension/lib/services/bing_translator.dar
 import videoCaptionHookDart from '../../extension/lib/services/video_caption_hook.dart?raw';
 import youtubeCaptionHookDart from '../../extension/lib/services/youtube_caption_hook.dart?raw';
 import translationCacheDart from '../../extension/lib/services/translation_cache.dart?raw';
+import dailyStatsDart from '../../extension/lib/services/daily_stats.dart?raw';
 import mutationWatcherDart from '../../extension/lib/observers/mutation_watcher.dart?raw';
 import iconSvg from '../../extension/web/icons/icon.svg?raw';
 import icon16Url from '../../extension/web/icons/icon16.png?url';
@@ -100,6 +101,12 @@ export function getExtensionFiles(config?: BilinguaXConfig): ExtensionFileEntry[
       language: 'dart',
       content: translationCacheDart,
       description: 'Normalized two-bucket LRU cache (persistent short phrases + in-memory long text)',
+    },
+    {
+      path: 'lib/services/daily_stats.dart',
+      language: 'dart',
+      content: dailyStatsDart,
+      description: 'Daily API request, cache hit rate, provider, and error counters in chrome.storage.local',
     },
     {
       path: 'lib/services/google_translator.dart',
