@@ -26,18 +26,21 @@
   text-align: center;
 }
 
+video::cue(.bilinguax-zh) {
+  color: #fef08a;
+}
+
 .bilinguax-translation.bilinguax-video-overlay {
   position: absolute;
   left: 50%;
-  bottom: 74px;
+  bottom: 64px;
   transform: translateX(-50%);
   width: fit-content;
   max-width: 90%;
   margin: 0;
-  padding: 0.2em 0.55em;
+  padding: 0.16em 0.45em;
   z-index: 25;
   pointer-events: none;
   box-sizing: border-box;
   white-space: pre-wrap;
 }
-
