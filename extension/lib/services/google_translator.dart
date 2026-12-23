@@ -18,7 +18,7 @@ class GoogleTranslator implements TranslatorService {
   Future<String> translateToTraditionalChinese(String text) async {
     final uri = Uri.https('translate.googleapis.com', '/translate_a/single', {
       'client': 'gtx',
-      'sl': 'en',
+      'sl': 'auto',
       'tl': 'zh-TW',
       'dt': 't',
       'q': text,

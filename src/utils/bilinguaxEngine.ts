@@ -46,6 +46,7 @@ export interface FilterCandidate {
   text: string;
   tagName: string;
   kind: NodeKind;
+  lang?: string;
   insideMainContent?: boolean;
   insideUiContainer?: boolean;
   alreadyTranslated?: boolean;
@@ -77,38 +78,69 @@ const UI_TAGS = new Set([
 
 const URL_PATTERN = /https?:\/\/\S+/gi;
 const HANDLE_OR_TAG_PATTERN = /(^|\s)[@#][\w_]+/g;
-const NUMERIC_TOKEN_PATTERN = /\b\d+(?:\.\d+)?[A-Za-z]*\b/g;
-const CJK_PATTERN = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/g;
-const ENGLISH_WORD_PATTERN = /[A-Za-z]+(?:['’][A-Za-z]+)*/g;
+const NUMERIC_TOKEN_PATTERN = /\b\d+(?:[.,]\d+)?[A-Za-z]*\b/g;
+const HAN_PATTERN = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/g;
+const KANA_PATTERN = /[\u3040-\u309f\u30a0-\u30ff]/g;
+const HANGUL_PATTERN = /[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]/g;
+const THAI_PATTERN = /[\u0e00-\u0e7f]/g;
+const SPACED_WORD_PATTERN = /[\p{L}]+(?:['’][\p{L}]+)*/gu;
+const UNSPACED_STRIP_PATTERN =
+  /[\u3040-\u309f\u30a0-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u0e00-\u0e7f]/g;
 
 export const BATCH_DELIMITER = '\n\n⸻\n\n';
 const BATCH_SPLIT_PATTERN = /\s*⸻\s*/;
 
-/**
- * Counts meaningful English words while ignoring URLs, @handles, #hashtags,
- * standalone punctuation, and numeric counters.
- */
-export function countEnglishWords(text: string): number {
-  const cleaned = text
+function cleanForCounting(text: string): string {
+  return text
     .replace(URL_PATTERN, ' ')
     .replace(HANDLE_OR_TAG_PATTERN, ' ')
     .replace(NUMERIC_TOKEN_PATTERN, ' ')
     .trim();
-  if (!cleaned) return 0;
-  const matches = cleaned.match(ENGLISH_WORD_PATTERN);
-  return matches ? matches.length : 0;
 }
 
 /**
- * Returns true if the text is already predominantly CJK (Traditional/Simplified
- * Chinese, Japanese Kanji) or lacks English prose worth translating.
+ * Counts meaningful translatable word units across English, Spanish, Hebrew,
+ * Arabic, Cyrillic, Korean, Japanese, and Thai scripts while ignoring URLs,
+ * @handles, #hashtags, emojis, and numeric counters.
  */
-export function isPredominantlyCjk(text: string): boolean {
-  const compact = text.replace(/\s+/g, '');
+export function countEnglishWords(text: string, langHint = ''): number {
+  const cleaned = cleanForCounting(text);
+  if (!cleaned) return 0;
+
+  const lang = langHint.toLowerCase();
+  const kanaCount = cleaned.match(KANA_PATTERN)?.length ?? 0;
+  const hanCount = cleaned.match(HAN_PATTERN)?.length ?? 0;
+  const thaiCount = cleaned.match(THAI_PATTERN)?.length ?? 0;
+  const isJapanese = kanaCount > 0 || lang.startsWith('ja');
+
+  const unspacedChars = (isJapanese ? kanaCount + hanCount : 0) + thaiCount;
+  const remainder =
+    unspacedChars > 0 ? cleaned.replace(UNSPACED_STRIP_PATTERN, ' ') : cleaned;
+
+  const spacedWords = remainder.match(SPACED_WORD_PATTERN)?.length ?? 0;
+  const unspacedUnits = unspacedChars > 0 ? Math.ceil(unspacedChars / 2) : 0;
+
+  return spacedWords + unspacedUnits;
+}
+
+/**
+ * Returns true if the text is already Chinese (skipping re-translation).
+ * Japanese (Kana or lang="ja") and Korean (Hangul) are NOT treated as Chinese.
+ */
+export function isPredominantlyCjk(text: string, langHint = ''): boolean {
+  const lang = langHint.toLowerCase();
+  if (lang.startsWith('ja') || lang.startsWith('ko')) {
+    return false;
+  }
+  if (KANA_PATTERN.test(text) || HANGUL_PATTERN.test(text)) {
+    return false;
+  }
+
+  const compact = cleanForCounting(text).replace(/\s+/g, '');
   if (!compact) return false;
-  const cjkMatches = compact.match(CJK_PATTERN);
-  if (!cjkMatches) return false;
-  return cjkMatches.length / compact.length >= 0.25;
+  const hanMatches = compact.match(HAN_PATTERN);
+  if (!hanMatches) return false;
+  return hanMatches.length / compact.length >= 0.25;
 }
 
 /**
@@ -116,7 +148,8 @@ export function isPredominantlyCjk(text: string): boolean {
  */
 export function evaluateNode(candidate: FilterCandidate, config: BilinguaXConfig): FilterDecision {
   const trimmed = candidate.text.trim();
-  const wordCount = countEnglishWords(trimmed);
+  const langHint = candidate.lang ?? '';
+  const wordCount = countEnglishWords(trimmed, langHint);
   const tag = candidate.tagName.toLowerCase();
 
   if (!config.enabled) {
@@ -141,16 +174,16 @@ export function evaluateNode(candidate: FilterCandidate, config: BilinguaXConfig
     return {
       shouldTranslate: false,
       wordCount: 0,
-      reason: 'No English words detected',
+      reason: 'No translatable text detected',
       category: 'skipped_lang',
     };
   }
 
-  if (isPredominantlyCjk(trimmed)) {
+  if (isPredominantlyCjk(trimmed, langHint)) {
     return {
       shouldTranslate: false,
       wordCount,
-      reason: 'Already contains Chinese characters',
+      reason: 'Already Chinese',
       category: 'skipped_lang',
     };
   }

@@ -31,7 +31,7 @@ async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs =
 async function translateWithGoogle(text: string): Promise<string> {
   const url = new URL('https://translate.googleapis.com/translate_a/single');
   url.searchParams.set('client', 'gtx');
-  url.searchParams.set('sl', 'en');
+  url.searchParams.set('sl', 'auto');
   url.searchParams.set('tl', 'zh-TW');
   url.searchParams.set('dt', 't');
   url.searchParams.set('q', text);
@@ -99,7 +99,7 @@ async function getBingAuthToken(): Promise<string> {
 async function translateBatchWithBing(texts: string[]): Promise<string[]> {
   if (texts.length === 0) return [];
   const token = await getBingAuthToken();
-  const url = 'https://api-edge.cognitive.microsofttranslator.com/translate?from=en&to=zh-Hant&api-version=3.0';
+  const url = 'https://api-edge.cognitive.microsofttranslator.com/translate?to=zh-Hant&api-version=3.0';
   const res = await fetchWithTimeout(url, {
     method: 'POST',
     headers: {

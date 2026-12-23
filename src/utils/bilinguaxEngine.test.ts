@@ -15,14 +15,92 @@ test('countEnglishWords ignores URLs, handles, hashtags, and numbers', () => {
   assert.equal(countEnglishWords('Hello world from BilinguaX!'), 4);
   assert.equal(countEnglishWords('Check https://x.com/home @clairelin_dev #dart 2026'), 1);
   assert.equal(countEnglishWords("Don't overwrite original English sentences."), 5);
-  assert.equal(countEnglishWords('123 · 4.2K'), 0);
+  assert.equal(countEnglishWords('123 · 4.2K · 9,800'), 0);
 });
 
-test('isPredominantlyCjk detects Traditional Chinese strings accurately', () => {
+test('isPredominantlyCjk skips Chinese but allows Japanese and Korean', () => {
   assert.equal(isPredominantlyCjk('這是繁體中文句子'), true);
   assert.equal(isPredominantlyCjk('Keep original English text visible'), false);
   assert.equal(isPredominantlyCjk('這是繁體中文 Bilingual'), true);
   assert.equal(isPredominantlyCjk('Read about 台灣 inside an English essay'), false);
+  assert.equal(isPredominantlyCjk('観光ビザの申請は不要ですが、入国カードの提出は必要です。', 'ja'), false);
+  assert.equal(isPredominantlyCjk('東京駅到着', 'ja'), false);
+  assert.equal(isPredominantlyCjk('안녕하세요 오늘 날씨가 정말 좋네요'), false);
+});
+
+test('evaluateNode translates real X posts (no lang) and Japanese/Korean/Spanish/Hebrew comments', () => {
+  const englishXPost = evaluateNode(
+    {
+      text: 'Japanese nationals visiting Taiwan for tourism, business, or other purposes are exempt from visa requirements for stays of 90 days or less.\ntwac.immigration.gov.tw\n\nPlease be careful not to accidentally use a fake site!!🫡',
+      tagName: 'div',
+      kind: 'x_post',
+      insideMainContent: true,
+    },
+    DEFAULT_CONFIG,
+  );
+  assert.equal(englishXPost.shouldTranslate, true);
+
+  const jpComment = evaluateNode(
+    {
+      text: '観光ビザの申請は不要ですが、入国カードの提出は必要です。\n\n空港で紙の入国カードに記入してもいいですし、オンラインで事前に登録することもできます👌',
+      tagName: 'div',
+      kind: 'x_post',
+      lang: 'ja',
+      insideMainContent: true,
+    },
+    DEFAULT_CONFIG,
+  );
+  assert.equal(jpComment.shouldTranslate, true);
+  assert.ok(jpComment.wordCount >= 10);
+
+  const koComment = evaluateNode(
+    {
+      text: '안녕하세요 오늘 대만 여행 정보 공유해주셔서 감사합니다',
+      tagName: 'div',
+      kind: 'x_post',
+      lang: 'ko',
+      insideMainContent: true,
+    },
+    DEFAULT_CONFIG,
+  );
+  assert.equal(koComment.shouldTranslate, true);
+
+  const esComment = evaluateNode(
+    {
+      text: '¡Gracias por compartir esta información tan útil sobre Taiwán!',
+      tagName: 'div',
+      kind: 'x_post',
+      lang: 'es',
+      insideMainContent: true,
+    },
+    DEFAULT_CONFIG,
+  );
+  assert.equal(esComment.shouldTranslate, true);
+
+  const heComment = evaluateNode(
+    {
+      text: 'תודה רבה על המידע החשוב הזה לטיול בטייוואן',
+      tagName: 'div',
+      kind: 'x_post',
+      lang: 'he',
+      insideMainContent: true,
+    },
+    DEFAULT_CONFIG,
+  );
+  assert.equal(heComment.shouldTranslate, true);
+
+  const shortJpUi = evaluateNode(
+    {
+      text: '返信',
+      tagName: 'div',
+      kind: 'x_post',
+      lang: 'ja',
+      insideMainContent: true,
+    },
+    DEFAULT_CONFIG,
+  );
+  assert.equal(shortJpUi.shouldTranslate, false);
+  assert.equal(shortJpUi.category, 'skipped_short');
 });
 
 test('evaluateNode excludes UI components and navigation links', () => {

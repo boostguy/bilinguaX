@@ -52,8 +52,10 @@ class DomFilter {
 
   static const List<String> _xPostSelectors = [
     '[data-testid="tweetText"]',
-    'div.letterforms-chirp[dir="auto"][lang]',
-    'div.text-lead[dir="auto"][lang]',
+    'div.letterforms-chirp[dir="auto"]',
+    'div.text-lead[dir="auto"]',
+    'div.text-body.letterforms-chirp[dir="auto"]',
+    'div.text-body[dir="auto"][lang]',
     'article[data-testid="tweet"] div[lang]',
     'div[dir="auto"][lang]',
     '[data-testid="twitterArticleReadView"] p',
@@ -84,9 +86,18 @@ class DomFilter {
 
   static final RegExp _urlPattern = RegExp(r'https?://\S+', caseSensitive: false);
   static final RegExp _handleOrTagPattern = RegExp(r'(^|\s)[@#][\w_]+');
-  static final RegExp _numericTokenPattern = RegExp(r'\b\d+(?:\.\d+)?[A-Za-z]*\b');
-  static final RegExp _englishWordPattern = RegExp(r"[A-Za-z]+(?:['’][A-Za-z]+)*");
-  static final RegExp _cjkPattern = RegExp(r'[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]');
+  static final RegExp _numericTokenPattern = RegExp(r'\b\d+(?:[.,]\d+)?[A-Za-z]*\b');
+  static final RegExp _hanPattern = RegExp(r'[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]');
+  static final RegExp _kanaPattern = RegExp(r'[\u3040-\u309f\u30a0-\u30ff]');
+  static final RegExp _hangulPattern = RegExp(r'[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]');
+  static final RegExp _thaiPattern = RegExp(r'[\u0e00-\u0e7f]');
+  static final RegExp _spacedWordPattern = RegExp(
+    r"[\p{L}]+(?:['’][\p{L}]+)*",
+    unicode: true,
+  );
+  static final RegExp _unspacedStripPattern = RegExp(
+    r'[\u3040-\u309f\u30a0-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u0e00-\u0e7f]',
+  );
 
   static TargetSite detectSite(String hostname) {
     final host = hostname.toLowerCase();
@@ -102,21 +113,54 @@ class DomFilter {
     return TargetSite.general;
   }
 
-  static int countEnglishWords(String rawText) {
-    final cleaned = rawText
+  static String _cleanForCounting(String rawText) {
+    return rawText
         .replaceAll(_urlPattern, ' ')
         .replaceAll(_handleOrTagPattern, ' ')
         .replaceAll(_numericTokenPattern, ' ')
         .trim();
-    if (cleaned.isEmpty) return 0;
-    return _englishWordPattern.allMatches(cleaned).length;
   }
 
-  static bool isPredominantlyCjk(String rawText) {
-    final compact = rawText.replaceAll(RegExp(r'\s+'), '');
+  /// Counts meaningful translatable word units across English, Spanish, French,
+  /// Hebrew, Arabic, Cyrillic, Korean, Japanese, and Thai scripts.
+  /// Unspaced scripts (Japanese Kana/Kanji, Thai) use ~2 chars per word unit.
+  static int countTranslatableUnits(String rawText, {String langHint = ''}) {
+    final cleaned = _cleanForCounting(rawText);
+    if (cleaned.isEmpty) return 0;
+
+    final lang = langHint.toLowerCase();
+    final kanaCount = _kanaPattern.allMatches(cleaned).length;
+    final hanCount = _hanPattern.allMatches(cleaned).length;
+    final thaiCount = _thaiPattern.allMatches(cleaned).length;
+    final isJapanese = kanaCount > 0 || lang.startsWith('ja');
+
+    final unspacedChars = (isJapanese ? kanaCount + hanCount : 0) + thaiCount;
+    final remainder = unspacedChars > 0
+        ? cleaned.replaceAll(_unspacedStripPattern, ' ')
+        : cleaned;
+
+    final spacedWords = _spacedWordPattern.allMatches(remainder).length;
+    final unspacedUnits = unspacedChars > 0 ? (unspacedChars / 2.0).ceil() : 0;
+
+    return spacedWords + unspacedUnits;
+  }
+
+  /// Returns true when the text is already Chinese (skipping re-translation).
+  /// Japanese text (contains Kana or lang="ja") and Korean (contains Hangul)
+  /// are explicitly NOT treated as Chinese.
+  static bool isAlreadyChinese(String rawText, {String langHint = ''}) {
+    final lang = langHint.toLowerCase();
+    if (lang.startsWith('ja') || lang.startsWith('ko')) {
+      return false;
+    }
+    if (_kanaPattern.hasMatch(rawText) || _hangulPattern.hasMatch(rawText)) {
+      return false;
+    }
+
+    final compact = _cleanForCounting(rawText).replaceAll(RegExp(r'\s+'), '');
     if (compact.isEmpty) return false;
-    final count = _cjkPattern.allMatches(compact).length;
-    return count / compact.length >= 0.25;
+    final hanCount = _hanPattern.allMatches(compact).length;
+    return hanCount / compact.length >= 0.25;
   }
 
   static bool isSubtitleNode(web.Element element) {
@@ -132,8 +176,10 @@ class DomFilter {
 
   static bool isXPostNode(web.Element element) {
     return element.matches('[data-testid="tweetText"]') ||
-        element.matches('div.letterforms-chirp[dir="auto"][lang]') ||
-        element.matches('div.text-lead[dir="auto"][lang]') ||
+        element.matches('div.letterforms-chirp[dir="auto"]') ||
+        element.matches('div.text-lead[dir="auto"]') ||
+        element.matches('div.text-body.letterforms-chirp[dir="auto"]') ||
+        element.matches('div.text-body[dir="auto"][lang]') ||
         element.matches('article[data-testid="tweet"] div[lang]') ||
         element.matches('div[dir="auto"][lang]');
   }
@@ -158,13 +204,14 @@ class DomFilter {
         final articles = document.querySelectorAll('article').length;
         final tweetArticles = document.querySelectorAll('article[data-testid="tweet"]').length;
         final tweetTexts = document.querySelectorAll('[data-testid="tweetText"]').length;
+        final chirpDivs = document.querySelectorAll('div.letterforms-chirp[dir="auto"]').length;
         final dirAuto = document.querySelectorAll('[role="main"] div[dir="auto"]').length;
         final langDivs = document.querySelectorAll('div[lang]').length;
         BilinguaXLogger.warn(
           'collect',
           'X returned 0 candidates. DOM snapshot: readyState=${document.readyState} '
               'article=$articles tweetArticle=$tweetArticles tweetText=$tweetTexts '
-              'mainDirAuto=$dirAuto div[lang]=$langDivs',
+              'chirp=$chirpDivs mainDirAuto=$dirAuto div[lang]=$langDivs',
         );
       } else {
         BilinguaXLogger.info('collect', 'X total unique candidates collected: ${results.length}');
@@ -250,13 +297,18 @@ class DomFilter {
     }
 
     final text = (element.textContent ?? '').trim();
-    final wordCount = countEnglishWords(text);
+    final langHint = (element.getAttribute('lang') ??
+            element.closest('[lang]')?.getAttribute('lang') ??
+            '')
+        .trim()
+        .toLowerCase();
+    final wordCount = countTranslatableUnits(text, langHint: langHint);
     if (text.isEmpty || wordCount == 0) {
-      return const FilterVerdict(shouldTranslate: false, wordCount: 0, reason: 'No English words');
+      return const FilterVerdict(shouldTranslate: false, wordCount: 0, reason: 'No translatable text');
     }
 
-    if (isPredominantlyCjk(text)) {
-      return FilterVerdict(shouldTranslate: false, wordCount: wordCount, reason: 'Already CJK');
+    if (isAlreadyChinese(text, langHint: langHint)) {
+      return FilterVerdict(shouldTranslate: false, wordCount: wordCount, reason: 'Already Chinese');
     }
 
     final subtitle = isSubtitleNode(element);
@@ -270,7 +322,7 @@ class DomFilter {
           reason: 'Excluded UI tag <${element.tagName.toLowerCase()}>',
         );
       }
-      // X posts (quoted tweets) and live captions can live inside clickable wrappers.
+      // X posts/comments (quoted tweets) and live captions can live inside clickable wrappers.
       if (!xPost && !subtitle && element.closest(_uiContainerSelector) != null) {
         return FilterVerdict(
           shouldTranslate: false,

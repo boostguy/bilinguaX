@@ -58,7 +58,7 @@ class BingTranslator implements TranslatorService {
     final uri = Uri.https(
       'api-edge.cognitive.microsofttranslator.com',
       '/translate',
-      {'from': 'en', 'to': 'zh-Hant', 'api-version': '3.0'},
+      {'to': 'zh-Hant', 'api-version': '3.0'},
     );
 
     final totalChars = texts.fold<int>(0, (sum, item) => sum + item.length);
