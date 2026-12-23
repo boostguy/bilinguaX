@@ -4,7 +4,7 @@ import '../core/logger.dart';
 import '../models/bilinguax_config.dart';
 import 'translator.dart';
 
-/// Google Translate client targeting Traditional Chinese (`zh-TW`).
+/// Google Translate client targeting Traditional (`zh-TW`) or Simplified (`zh-CN`) Chinese.
 /// Combines multiple segments with a rare Unicode delimiter to cut API calls,
 /// falling back to individual requests only if a response splits unevenly.
 class GoogleTranslator implements TranslatorService {
@@ -16,20 +16,23 @@ class GoogleTranslator implements TranslatorService {
   TranslateProvider get provider => TranslateProvider.google;
 
   @override
-  Future<String> translateToTraditionalChinese(String text) async {
+  Future<String> translate(
+    String text, {
+    TargetLanguage target = TargetLanguage.zhCN,
+  }) async {
     final watch = Stopwatch()..start();
     final response = text.length > 1800
         ? await (() {
             BilinguaXLogger.info(
               'google',
-              'POST translate_a/single (${text.length} chars): "${BilinguaXLogger.snippet(text)}"',
+              'POST translate_a/single [${target.id}] (${text.length} chars): "${BilinguaXLogger.snippet(text)}"',
             );
             return http
                 .post(
                   Uri.https('translate.googleapis.com', '/translate_a/single', {
                     'client': 'gtx',
                     'sl': 'auto',
-                    'tl': 'zh-TW',
+                    'tl': target.id,
                     'dt': 't',
                   }),
                   headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'},
@@ -41,7 +44,7 @@ class GoogleTranslator implements TranslatorService {
             final uri = Uri.https('translate.googleapis.com', '/translate_a/single', {
               'client': 'gtx',
               'sl': 'auto',
-              'tl': 'zh-TW',
+              'tl': target.id,
               'dt': 't',
               'q': text,
             });
@@ -83,19 +86,22 @@ class GoogleTranslator implements TranslatorService {
   }
 
   @override
-  Future<List<String>> translateBatchToTraditionalChinese(List<String> texts) async {
+  Future<List<String>> translateBatch(
+    List<String> texts, {
+    TargetLanguage target = TargetLanguage.zhCN,
+  }) async {
     if (texts.isEmpty) return const <String>[];
     if (texts.length == 1) {
-      return [await translateToTraditionalChinese(texts.first)];
+      return [await translate(texts.first, target: target)];
     }
 
     final joined = texts.join(_batchDelimiter);
     BilinguaXLogger.info(
       'google',
-      'BATCH translating ${texts.length} item(s) in 1 request (${joined.length} chars)',
+      'BATCH [${target.id}] translating ${texts.length} item(s) in 1 request (${joined.length} chars)',
     );
 
-    final translatedJoined = await translateToTraditionalChinese(joined);
+    final translatedJoined = await translate(joined, target: target);
     final parts = translatedJoined
         .split(_splitPattern)
         .map((part) => part.trim())
@@ -136,7 +142,7 @@ class GoogleTranslator implements TranslatorService {
     );
     final results = <String>[];
     for (final item in texts) {
-      results.add(await translateToTraditionalChinese(item));
+      results.add(await translate(item, target: target));
     }
     return results;
   }

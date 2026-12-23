@@ -102,6 +102,7 @@ Future<BilinguaXConfig> _loadConfig() async {
 Future<List<String?>?> _requestBatchTranslation(
   List<String> texts,
   TranslateProvider provider,
+  TargetLanguage target,
 ) async {
   if (texts.isEmpty) return const <String?>[];
   if (!_isExtensionContextValid()) {
@@ -113,6 +114,7 @@ Future<List<String?>?> _requestBatchTranslation(
       'action': 'translateBatch',
       'texts': texts,
       'provider': provider.id,
+      'targetLanguage': target.id,
       'enableLogging': _config.enableLogging,
     }.jsify()).toDart;
     final map = res?.dartify();
@@ -122,7 +124,7 @@ Future<List<String?>?> _requestBatchTranslation(
       final apiCalls = map['apiCalls'] is int ? map['apiCalls'] as int : 0;
       BilinguaXLogger.info(
         'content',
-        'Batch [${provider.id}] resolved ${rawList.length} item(s): cached=$cachedCount apiCalls=$apiCalls',
+        'Batch [${provider.id}:${target.id}] resolved ${rawList.length} item(s): cached=$cachedCount apiCalls=$apiCalls',
       );
       return rawList
           .map((item) => item is String && item.trim().isNotEmpty ? item.trim() : null)
@@ -130,7 +132,7 @@ Future<List<String?>?> _requestBatchTranslation(
     }
     BilinguaXLogger.warn(
       'content',
-      'Batch translation failed [${provider.id}]: $map',
+      'Batch translation failed [${provider.id}:${target.id}]: $map',
     );
   } catch (err) {
     if (_isInvalidatedError(err)) {
@@ -155,8 +157,9 @@ void _appendTranslation(web.Element source, String translatedText) {
     ..textContent = translatedText;
 
   if (node is web.HTMLElement) {
-    node.setAttribute('lang', 'zh-Hant');
+    node.setAttribute('lang', _config.targetLanguage.htmlLang);
     node.setAttribute('data-bilinguax-provider', _config.provider.id);
+    node.setAttribute('data-bilinguax-target', _config.targetLanguage.id);
     node.style.opacity = isSubtitle ? '1' : _config.translationOpacity.toStringAsFixed(2);
     node.style.fontSize = isSubtitle
         ? '${_config.subtitleFontSize}px'
@@ -345,6 +348,7 @@ void _appendInterleavedTranslation(
   container.setAttribute(DomFilter.processedAttr, 'true');
   container.setAttribute('data-bilinguax-mode', 'interleaved');
   container.setAttribute('data-bilinguax-provider', _config.provider.id);
+  container.setAttribute('data-bilinguax-target', _config.targetLanguage.id);
 
   final dirAttr = source.getAttribute('dir');
   if (dirAttr != null && dirAttr.isNotEmpty) {
@@ -377,7 +381,7 @@ void _appendInterleavedTranslation(
         ..className = 'bilinguax-para-zh'
         ..textContent = zh;
       if (zhDiv is web.HTMLElement) {
-        zhDiv.setAttribute('lang', 'zh-Hant');
+        zhDiv.setAttribute('lang', _config.targetLanguage.htmlLang);
         zhDiv.style.opacity = opacityStr;
         zhDiv.style.fontSize = fontSizeStr;
       }
@@ -546,7 +550,11 @@ Future<int> _scanPage({String trigger = 'auto'}) async {
     }
 
     if (queued.isNotEmpty) {
-      final translations = await _requestBatchTranslation(batchedTexts, _config.provider);
+      final translations = await _requestBatchTranslation(
+        batchedTexts,
+        _config.provider,
+        _config.targetLanguage,
+      );
 
       if (_contextInvalidated || translations == null) {
         for (final entry in queued) {
@@ -613,17 +621,29 @@ Future<void> main() async {
     getConfig: () => _config,
     isContextValid: _isExtensionContextValid,
     translateCue: (text) async {
-      final list = await _requestBatchTranslation([text], _config.provider);
+      final list = await _requestBatchTranslation(
+        [text],
+        _config.provider,
+        _config.targetLanguage,
+      );
       return list != null && list.isNotEmpty ? list.first : null;
     },
-    translateBatch: (texts) => _requestBatchTranslation(texts, _config.provider),
+    translateBatch: (texts) => _requestBatchTranslation(
+      texts,
+      _config.provider,
+      _config.targetLanguage,
+    ),
   );
 
   _ytCaptionHook = YouTubeCaptionHook(
     getConfig: () => _config,
     isContextValid: _isExtensionContextValid,
     translateCue: (text) async {
-      final list = await _requestBatchTranslation([text], _config.provider);
+      final list = await _requestBatchTranslation(
+        [text],
+        _config.provider,
+        _config.targetLanguage,
+      );
       return list != null && list.isNotEmpty ? list.first : null;
     },
   );
@@ -653,7 +673,8 @@ Future<void> main() async {
   BilinguaXLogger.info(
     'content',
     'Loaded config: host=$hostname policy=${_sitePolicy.id} provider=${_config.provider.id} '
-        'minWords=${_config.minWords} subtitleFontSize=${_config.subtitleFontSize}px '
+        'target=${_config.targetLanguage.id} minWords=${_config.minWords} '
+        'subtitleFontSize=${_config.subtitleFontSize}px '
         'whitelist=${_config.whitelistDomains.length} blacklist=${_config.blacklistDomains.length} '
         'logging=${_config.enableLogging}',
   );
@@ -730,11 +751,15 @@ Future<void> main() async {
 
       if (action == 'translate' || action == 'configUpdated') {
         final prevPolicy = _sitePolicy;
+        final prevProvider = _config.provider;
+        final prevTarget = _config.targetLanguage;
         if (map['config'] is Map) {
           _config = BilinguaXConfig.fromMap(map['config'] as Map);
           BilinguaXLogger.enabled = _config.enableLogging;
         }
         _sitePolicy = _config.resolveDomainPolicy(web.window.location.hostname);
+        final engineChanged =
+            prevProvider != _config.provider || prevTarget != _config.targetLanguage;
 
         if (_sitePolicy == DomainPolicy.blacklisted) {
           _stopWatchers();
@@ -756,6 +781,34 @@ Future<void> main() async {
         }
 
         if (action == 'configUpdated') {
+          final isActive = _sitePolicy == DomainPolicy.whitelisted || _manualActive;
+          if (isActive && engineChanged && (_countInjectedNodes() > 0 || _sitePolicy == DomainPolicy.whitelisted)) {
+            _clearInjectedNodes();
+            _config = _config.copyWith(enabled: true);
+            _startWatchers();
+            _scanPage(trigger: 'target:updated').then((count) {
+              if (!_isExtensionContextValid()) return;
+              sendResponse.callAsFunction(
+                null,
+                {
+                  'ok': true,
+                  'policy': _sitePolicy.id,
+                  'translated': count > 0,
+                  'count': count,
+                }.jsify(),
+              );
+            }).catchError((Object err) {
+              if (_isInvalidatedError(err)) {
+                _handleContextInvalidated(err);
+                return;
+              }
+              sendResponse.callAsFunction(
+                null,
+                {'ok': false, 'error': err.toString()}.jsify(),
+              );
+            });
+            return true.toJS;
+          }
           if (_sitePolicy == DomainPolicy.whitelisted) {
             _config = _config.copyWith(enabled: true);
             _startWatchers();

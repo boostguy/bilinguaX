@@ -74,7 +74,7 @@ class VideoCaptionHook {
   }
 
   String _cacheKey(BilinguaXConfig config, String cleanText) {
-    return '${config.provider.id}::$cleanText';
+    return '${config.provider.id}::${config.targetLanguage.id}::$cleanText';
   }
 
   String _readString(JSObject obj, String prop) {
@@ -170,12 +170,13 @@ class VideoCaptionHook {
       final created = web.document.createElement('div')
         ..className = '${DomFilter.translationClass} bilinguax-subtitle $overlayClass';
       if (created is! web.HTMLElement) return;
-      created.setAttribute('lang', 'zh-Hant');
       parent.appendChild(created);
       overlay = created;
     }
 
+    overlay.setAttribute('lang', config.targetLanguage.htmlLang);
     overlay.setAttribute('data-bilinguax-provider', config.provider.id);
+    overlay.setAttribute('data-bilinguax-target', config.targetLanguage.id);
     overlay.style.opacity = '1';
     overlay.style.fontSize = '${config.subtitleFontSize}px';
     overlay.textContent = translatedText;

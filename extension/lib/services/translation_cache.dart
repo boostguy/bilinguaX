@@ -51,14 +51,23 @@ class TranslationCache {
   int get longSize => _long.length;
   int get totalSize => _short.length + _long.length;
 
-  /// Normalizes a provider + raw source text into a collision-safe lookup key.
+  /// Normalizes a provider + target language + raw source text into a collision-safe lookup key.
+  /// Keeps legacy `${provider.id}::$canonical` format for [TargetLanguage.zhTW] so
+  /// existing persisted short-phrase caches remain valid across upgrades.
   /// Preserves `?` so interrogatives ("Yes?") stay distinct from statements ("Yes.").
-  String normalizeKey(TranslateProvider provider, String rawText) {
+  String normalizeKey(
+    TranslateProvider provider,
+    String rawText, {
+    TargetLanguage target = TargetLanguage.zhCN,
+  }) {
     final collapsed = rawText.replaceAll(_wsPattern, ' ').trim().toLowerCase();
     if (collapsed.isEmpty) return '';
     final stripped = collapsed.replaceAll(_leadingTrim, '').replaceAll(_trailingTrim, '').trim();
     final canonical = stripped.isNotEmpty ? stripped : collapsed;
-    return '${provider.id}::$canonical';
+    if (target == TargetLanguage.zhTW) {
+      return '${provider.id}::$canonical';
+    }
+    return '${provider.id}::${target.id}::$canonical';
   }
 
   /// Returns true when [rawText] belongs in the persistent short-phrase bucket.
@@ -100,8 +109,12 @@ class TranslationCache {
   }
 
   /// Looks up a translation and promotes it to MRU position on hit.
-  String? get(TranslateProvider provider, String rawText) {
-    final key = normalizeKey(provider, rawText);
+  String? get(
+    TranslateProvider provider,
+    String rawText, {
+    TargetLanguage target = TargetLanguage.zhCN,
+  }) {
+    final key = normalizeKey(provider, rawText, target: target);
     if (key.isEmpty) return null;
 
     final bucket = isShortPhrase(rawText) ? _short : _long;
@@ -115,8 +128,13 @@ class TranslationCache {
   }
 
   /// Stores a translation in the short-phrase or long-text LRU bucket.
-  void put(TranslateProvider provider, String rawText, String translation) {
-    final key = normalizeKey(provider, rawText);
+  void put(
+    TranslateProvider provider,
+    String rawText,
+    String translation, {
+    TargetLanguage target = TargetLanguage.zhCN,
+  }) {
+    final key = normalizeKey(provider, rawText, target: target);
     final value = translation.trim();
     if (key.isEmpty || value.isEmpty) return;
 

@@ -11,6 +11,23 @@ enum TranslateProvider {
   }
 }
 
+enum TargetLanguage {
+  zhTW('zh-TW', 'zh-Hant', 'zh-Hant', 'Traditional Chinese'),
+  zhCN('zh-CN', 'zh-Hans', 'zh-Hans', 'Simplified Chinese');
+
+  const TargetLanguage(this.id, this.bingCode, this.htmlLang, this.label);
+  final String id;
+  final String bingCode;
+  final String htmlLang;
+  final String label;
+
+  static TargetLanguage fromId(String? value) {
+    return value == 'zh-TW' || value == 'zh-Hant'
+        ? TargetLanguage.zhTW
+        : TargetLanguage.zhCN;
+  }
+}
+
 enum DomainPolicy {
   blacklisted('blacklisted', 'Blacklisted'),
   whitelisted('whitelisted', 'Whitelisted'),
@@ -25,6 +42,7 @@ class BilinguaXConfig {
   const BilinguaXConfig({
     this.enabled = true,
     this.provider = TranslateProvider.google,
+    this.targetLanguage = TargetLanguage.zhCN,
     this.minWords = 5,
     this.allowShortSubtitles = true,
     this.skipUiComponents = true,
@@ -49,6 +67,7 @@ class BilinguaXConfig {
 
   final bool enabled;
   final TranslateProvider provider;
+  final TargetLanguage targetLanguage;
   final int minWords;
   final bool allowShortSubtitles;
   final bool skipUiComponents;
@@ -129,6 +148,7 @@ class BilinguaXConfig {
   BilinguaXConfig copyWith({
     bool? enabled,
     TranslateProvider? provider,
+    TargetLanguage? targetLanguage,
     int? minWords,
     bool? allowShortSubtitles,
     bool? skipUiComponents,
@@ -142,6 +162,7 @@ class BilinguaXConfig {
     return BilinguaXConfig(
       enabled: enabled ?? this.enabled,
       provider: provider ?? this.provider,
+      targetLanguage: targetLanguage ?? this.targetLanguage,
       minWords: minWords ?? this.minWords,
       allowShortSubtitles: allowShortSubtitles ?? this.allowShortSubtitles,
       skipUiComponents: skipUiComponents ?? this.skipUiComponents,
@@ -157,6 +178,7 @@ class BilinguaXConfig {
   Map<String, Object> toMap() => {
         'enabled': enabled,
         'provider': provider.id,
+        'targetLanguage': targetLanguage.id,
         'minWords': minWords,
         'allowShortSubtitles': allowShortSubtitles,
         'skipUiComponents': skipUiComponents,
@@ -181,6 +203,7 @@ class BilinguaXConfig {
     return BilinguaXConfig(
       enabled: raw['enabled'] is bool ? raw['enabled'] as bool : true,
       provider: TranslateProvider.fromId(raw['provider'] as String?),
+      targetLanguage: TargetLanguage.fromId(raw['targetLanguage'] as String?),
       minWords: parsedMin,
       allowShortSubtitles:
           raw['allowShortSubtitles'] is bool ? raw['allowShortSubtitles'] as bool : true,

@@ -4,8 +4,14 @@ import 'google_translator.dart';
 
 abstract interface class TranslatorService {
   TranslateProvider get provider;
-  Future<String> translateToTraditionalChinese(String text);
-  Future<List<String>> translateBatchToTraditionalChinese(List<String> texts);
+  Future<String> translate(
+    String text, {
+    TargetLanguage target = TargetLanguage.zhCN,
+  });
+  Future<List<String>> translateBatch(
+    List<String> texts, {
+    TargetLanguage target = TargetLanguage.zhCN,
+  });
 }
 
 TranslatorService createTranslator(TranslateProvider provider) {

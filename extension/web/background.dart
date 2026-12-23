@@ -92,6 +92,7 @@ TranslatorService _getTranslator(TranslateProvider provider) {
 Future<Map<String, Object>> _handleBatch(
   List<String> rawTexts,
   TranslateProvider provider,
+  TargetLanguage target,
 ) async {
   final watch = Stopwatch()..start();
   await _cache.ensureLoaded();
@@ -106,7 +107,7 @@ Future<Map<String, Object>> _handleBatch(
   for (var i = 0; i < rawTexts.length; i++) {
     final text = rawTexts[i].trim();
     if (text.isEmpty) continue;
-    final cached = _cache.get(provider, text);
+    final cached = _cache.get(provider, text, target: target);
     if (cached != null) {
       results[i] = cached;
       if (_cache.isShortPhrase(text)) {
@@ -115,7 +116,7 @@ Future<Map<String, Object>> _handleBatch(
         longCacheHits += 1;
       }
     } else {
-      final normKey = _cache.normalizeKey(provider, text);
+      final normKey = _cache.normalizeKey(provider, text, target: target);
       if (normKey.isNotEmpty && uncachedNormalizedKeys.add(normKey)) {
         uncachedUnique.add(text);
       }
@@ -139,9 +140,9 @@ Future<Map<String, Object>> _handleBatch(
     for (final item in chunk) {
       charsSent += item.length;
     }
-    final translatedChunk = await translator.translateBatchToTraditionalChinese(chunk);
+    final translatedChunk = await translator.translateBatch(chunk, target: target);
     for (var j = 0; j < chunk.length; j++) {
-      _cache.put(provider, chunk[j], translatedChunk[j]);
+      _cache.put(provider, chunk[j], translatedChunk[j], target: target);
     }
   }
 
@@ -149,7 +150,7 @@ Future<Map<String, Object>> _handleBatch(
     if (results[i] != null) continue;
     final text = rawTexts[i].trim();
     if (text.isEmpty) continue;
-    results[i] = _cache.get(provider, text);
+    results[i] = _cache.get(provider, text, target: target);
   }
 
   final cachedCount = shortCacheHits + longCacheHits;
@@ -165,7 +166,7 @@ Future<Map<String, Object>> _handleBatch(
   watch.stop();
   BilinguaXLogger.info(
     'background',
-    'BATCH [${provider.id}] requested=${rawTexts.length} cached=$cachedCount '
+    'BATCH [${provider.id}:${target.id}] requested=${rawTexts.length} cached=$cachedCount '
         '(short=$shortCacheHits long=$longCacheHits) '
         'uniqueMiss=${uncachedUnique.length} apiCalls=$apiCalls chars=$charsSent '
         'in ${watch.elapsedMilliseconds}ms '
@@ -220,6 +221,7 @@ void main() {
       if (action == 'translateBatch') {
         final rawList = map['texts'];
         final provider = TranslateProvider.fromId(map['provider'] as String?);
+        final target = TargetLanguage.fromId(map['targetLanguage'] as String?);
         if (rawList is! List || rawList.isEmpty) {
           sendResponse.callAsFunction(
             null,
@@ -229,11 +231,11 @@ void main() {
         }
 
         final texts = rawList.map((item) => (item as Object?)?.toString() ?? '').toList();
-        _handleBatch(texts, provider).then((payload) {
+        _handleBatch(texts, provider, target).then((payload) {
           sendResponse.callAsFunction(null, payload.jsify());
         }).catchError((Object err) {
           _stats.recordError();
-          BilinguaXLogger.error('background', 'BATCH FAILED [${provider.id}]', err);
+          BilinguaXLogger.error('background', 'BATCH FAILED [${provider.id}:${target.id}]', err);
           sendResponse.callAsFunction(
             null,
             {'ok': false, 'error': err.toString()}.jsify(),
@@ -246,13 +248,14 @@ void main() {
 
       final text = (map['text'] as String? ?? '').trim();
       final provider = TranslateProvider.fromId(map['provider'] as String?);
+      final target = TargetLanguage.fromId(map['targetLanguage'] as String?);
       if (text.isEmpty) {
         BilinguaXLogger.warn('background', 'Received empty translate text');
         sendResponse.callAsFunction(null, {'ok': false, 'error': 'Empty text'}.jsify());
         return false.toJS;
       }
 
-      _handleBatch([text], provider).then((payload) {
+      _handleBatch([text], provider, target).then((payload) {
         final list = payload['translations'] as List<String?>;
         final translated = list.isNotEmpty ? list.first : null;
         if (translated == null || translated.isEmpty) {

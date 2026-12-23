@@ -4,7 +4,7 @@ import '../core/logger.dart';
 import '../models/bilinguax_config.dart';
 import 'translator.dart';
 
-/// Bing / Microsoft Translator client targeting Traditional Chinese (`zh-Hant`).
+/// Bing / Microsoft Translator client targeting Traditional (`zh-Hant`) or Simplified (`zh-Hans`) Chinese.
 /// Uses Bing's native JSON array endpoint to translate multiple texts per request.
 class BingTranslator implements TranslatorService {
   String? _cachedToken;
@@ -45,20 +45,26 @@ class BingTranslator implements TranslatorService {
   }
 
   @override
-  Future<String> translateToTraditionalChinese(String text) async {
-    final batch = await translateBatchToTraditionalChinese([text]);
+  Future<String> translate(
+    String text, {
+    TargetLanguage target = TargetLanguage.zhCN,
+  }) async {
+    final batch = await translateBatch([text], target: target);
     return batch.first;
   }
 
   @override
-  Future<List<String>> translateBatchToTraditionalChinese(List<String> texts) async {
+  Future<List<String>> translateBatch(
+    List<String> texts, {
+    TargetLanguage target = TargetLanguage.zhCN,
+  }) async {
     if (texts.isEmpty) return const <String>[];
 
     final token = await _fetchAuthToken();
     final uri = Uri.https(
       'api-edge.cognitive.microsofttranslator.com',
       '/translate',
-      {'to': 'zh-Hant', 'api-version': '3.0'},
+      {'to': target.bingCode, 'api-version': '3.0'},
     );
 
     final totalChars = texts.fold<int>(0, (sum, item) => sum + item.length);
@@ -67,7 +73,7 @@ class BingTranslator implements TranslatorService {
     final watch = Stopwatch()..start();
     BilinguaXLogger.info(
       'bing',
-      'POST /translate BATCH ${texts.length} item(s) ($totalChars chars)',
+      'POST /translate [${target.bingCode}] BATCH ${texts.length} item(s) ($totalChars chars)',
     );
 
     final response = await http

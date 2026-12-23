@@ -51,6 +51,7 @@ Future<void> main() async {
   final whitelistBtn = web.document.getElementById('whitelistBtn') as web.HTMLButtonElement;
   final blacklistBtn = web.document.getElementById('blacklistBtn') as web.HTMLButtonElement;
   final providerSelect = web.document.getElementById('providerSelect') as web.HTMLSelectElement;
+  final targetLangSelect = web.document.getElementById('targetLangSelect') as web.HTMLSelectElement;
   final minWordsInput = web.document.getElementById('minWordsInput') as web.HTMLInputElement;
   final minWordsValue = web.document.getElementById('minWordsValue') as web.HTMLElement;
   final subtitleSizeInput = web.document.getElementById('subtitleSizeInput') as web.HTMLInputElement;
@@ -139,6 +140,7 @@ Future<void> main() async {
   BilinguaXConfig readFormConfig() {
     return config.copyWith(
       provider: TranslateProvider.fromId(providerSelect.value),
+      targetLanguage: TargetLanguage.fromId(targetLangSelect.value),
       minWords: int.tryParse(minWordsInput.value) ?? 5,
       skipUiComponents: skipUiCheck.checked,
       enableLogging: loggingCheck.checked,
@@ -202,6 +204,7 @@ Future<void> main() async {
   void applyConfigToForm(BilinguaXConfig next) {
     config = next;
     providerSelect.value = config.provider.id;
+    targetLangSelect.value = config.targetLanguage.id;
     minWordsInput.value = config.minWords.toString();
     minWordsValue.textContent = '${config.minWords} words';
     subtitleSizeInput.value = config.subtitleFontSize.toString();
@@ -349,6 +352,34 @@ Future<void> main() async {
     }).toJS,
   );
 
+  targetLangSelect.addEventListener(
+    'change',
+    ((web.Event _event) {
+      final next = readFormConfig();
+      unawaited(() async {
+        await persistAndNotifyConfig(
+          next,
+          message: 'Target language: ${next.targetLanguage.label}.',
+        );
+        unawaited(refreshDailyStats());
+      }());
+    }).toJS,
+  );
+
+  providerSelect.addEventListener(
+    'change',
+    ((web.Event _event) {
+      final next = readFormConfig();
+      unawaited(() async {
+        await persistAndNotifyConfig(
+          next,
+          message: 'Translate API: ${next.provider.label}.',
+        );
+        unawaited(refreshDailyStats());
+      }());
+    }).toJS,
+  );
+
   minWordsInput.addEventListener(
     'input',
     ((web.Event _event) {
@@ -473,7 +504,7 @@ Future<void> main() async {
       statusText.textContent = 'Translating tab...';
       BilinguaXLogger.info(
         'popup',
-        'Sending translate to tab $tabId (provider=${updated.provider.id}, minWords=${updated.minWords})',
+        'Sending translate to tab $tabId (provider=${updated.provider.id}, target=${updated.targetLanguage.id}, minWords=${updated.minWords})',
       );
 
       final res = await _tabsSendMessage(

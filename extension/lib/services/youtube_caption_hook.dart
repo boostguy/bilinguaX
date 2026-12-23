@@ -106,13 +106,14 @@ class YouTubeCaptionHook {
       final created = web.document.createElement('div')
         ..className = '${DomFilter.translationClass} bilinguax-subtitle $subtitleClass';
       if (created is! web.HTMLElement) return;
-      created.setAttribute('lang', 'zh-Hant');
       captionWindow.appendChild(created);
       node = created;
     }
 
     captionWindow.classList.add(expandedWindowClass);
+    node.setAttribute('lang', config.targetLanguage.htmlLang);
     node.setAttribute('data-bilinguax-provider', config.provider.id);
+    node.setAttribute('data-bilinguax-target', config.targetLanguage.id);
     node.style.opacity = '1';
     node.style.fontSize = '${config.subtitleFontSize}px';
     node.textContent = translatedText;
@@ -242,7 +243,7 @@ class YouTubeCaptionHook {
       }
 
       win.setAttribute(_lastTextAttr, origText);
-      final cacheKey = '${config.provider.id}::$origText';
+      final cacheKey = '${config.provider.id}::${config.targetLanguage.id}::$origText';
       final cached = _cache[cacheKey];
       if (cached != null && cached.isNotEmpty) {
         win.removeAttribute(_pendingAttr);

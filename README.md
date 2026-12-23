@@ -5,7 +5,7 @@
 <h1 align="center">BilinguaX</h1>
 
 <p align="center">
-  A calm, bilingual English-to-Traditional-Chinese (<code>zh-TW</code> / <code>zh-Hant</code>) Chrome Extension (MV3) written entirely in <strong>Dart 3</strong>.<br/>
+  A calm, bilingual English-to-Chinese (<code>zh-TW</code> / <code>zh-CN</code>) Chrome Extension (MV3) written entirely in <strong>Dart 3</strong>.<br/>
   Built for X posts, X Trending, X video captions, YouTube live subtitles, and long-form web articles.
 </p>
 
@@ -38,8 +38,8 @@ Targets main article containers (`<main>`, `<article>`, `[role="main"]`) while i
 
 ## Features
 
-- **Bilingual append mode** — Never overwrites or removes original English text. Appends Traditional Chinese (`zh-Hant`) right below each source block so you can skim naturally and toggle **Show Origin** anytime.
-- **Dual translation engines** — Switch between **Google Translate (`zh-TW`)** and **Bing Translator (`zh-Hant`)** from the extension popup.
+- **Bilingual append mode** — Never overwrites or removes original English text. Appends Traditional (`zh-TW` / `zh-Hant`) or Simplified (`zh-CN` / `zh-Hans`) Chinese right below each source block so you can skim naturally and toggle **Show Origin** anytime.
+- **Target language & dual engines** — Defaults to **Simplified Chinese (简体中文)** with instant switching to **Traditional Chinese (繁體中文)**, plus **Google Translate** or **Bing Translator** in the extension popup. Switching updates the active tab immediately.
 - **X (Twitter) support**
   - Posts, replies, and multi-paragraph threads (preserving paragraph interleaving)
   - Inline **Show more** button proxy — clicking **Show more** expands the original post and automatically re-translates the full text
@@ -79,8 +79,8 @@ Targets main article containers (`<main>`, `<article>`, `[role="main"]`) while i
     │   │   └── mutation_watcher.dart    # Debounced SPA DOM observer
     │   └── services/
     │       ├── translator.dart          # Batch chunking & translator factory
-    │       ├── google_translator.dart   # Google Translate (zh-TW) client
-    │       ├── bing_translator.dart     # Bing Translator (zh-Hant) client
+    │       ├── google_translator.dart   # Google Translate (zh-CN / zh-TW) client
+    │       ├── bing_translator.dart     # Bing Translator (zh-Hans / zh-Hant) client
     │       ├── translation_cache.dart   # Two-bucket LRU cache (short persistent + long memory)
     │       ├── daily_stats.dart         # Midnight-rolling daily API & cache stats tracker
     │       ├── video_caption_hook.dart  # X video subtitles + 5-cue prefetching
