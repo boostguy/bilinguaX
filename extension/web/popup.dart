@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:js_interop';
 import 'package:bilinguax/models/bilinguax_config.dart';
 import 'package:web/web.dart' as web;
@@ -50,33 +51,37 @@ Future<void> main() async {
     }).toJS,
   );
 
+  Future<void> applySettings() async {
+    final updated = BilinguaXConfig(
+      enabled: enabledToggle.checked,
+      provider: TranslateProvider.fromId(providerSelect.value),
+      appendTag: AppendTag.fromTag(tagSelect.value),
+      minWords: int.tryParse(minWordsInput.value) ?? 5,
+      translateXPosts: xPostsCheck.checked,
+      translateXSubtitles: xSubtitlesCheck.checked,
+      translateYouTubeSubtitles: ytSubtitlesCheck.checked,
+      translateMainBody: mainBodyCheck.checked,
+      skipUiComponents: skipUiCheck.checked,
+    );
+
+    await _storageSet(updated.toMap().jsify()).toDart;
+    final tabs = (await _tabsQuery({'active': true, 'currentWindow': true}.jsify()).toDart).toDart;
+    if (tabs.isNotEmpty) {
+      final tabMap = tabs.first.dartify();
+      if (tabMap is Map && tabMap['id'] is int) {
+        await _tabsSendMessage(
+          tabMap['id'] as int,
+          {'action': 'configUpdated', 'config': updated.toMap()}.jsify(),
+        ).toDart;
+      }
+    }
+    statusText.textContent = 'Applied to active tab.';
+  }
+
   saveButton.addEventListener(
     'click',
-    ((web.Event _event) async {
-      final updated = BilinguaXConfig(
-        enabled: enabledToggle.checked,
-        provider: TranslateProvider.fromId(providerSelect.value),
-        appendTag: AppendTag.fromTag(tagSelect.value),
-        minWords: int.tryParse(minWordsInput.value) ?? 5,
-        translateXPosts: xPostsCheck.checked,
-        translateXSubtitles: xSubtitlesCheck.checked,
-        translateYouTubeSubtitles: ytSubtitlesCheck.checked,
-        translateMainBody: mainBodyCheck.checked,
-        skipUiComponents: skipUiCheck.checked,
-      );
-
-      await _storageSet(updated.toMap().jsify()).toDart;
-      final tabs = (await _tabsQuery({'active': true, 'currentWindow': true}.jsify()).toDart).toDart;
-      if (tabs.isNotEmpty) {
-        final tabMap = tabs.first.dartify();
-        if (tabMap is Map && tabMap['id'] is int) {
-          await _tabsSendMessage(
-            tabMap['id'] as int,
-            {'action': 'configUpdated', 'config': updated.toMap()}.jsify(),
-          ).toDart;
-        }
-      }
-      statusText.textContent = 'Applied to active tab.';
+    ((web.Event _event) {
+      unawaited(applySettings());
     }).toJS,
   );
 }
