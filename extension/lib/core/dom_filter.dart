@@ -74,11 +74,6 @@ class DomFilter {
     '.bilinguax-x-subtitle',
   ];
 
-  static const List<String> _youtubeSubtitleSelectors = [
-    '.ytp-caption-segment',
-    '.captions-text > span',
-  ];
-
   static const List<String> _youtubeBodySelectors = [
     '#description-inline-expander yt-attributed-string',
     '#content-text',
@@ -233,13 +228,11 @@ class DomFilter {
     }
 
     if (site == TargetSite.youtube) {
-      for (final selector in _youtubeSubtitleSelectors) {
-        _collect(document, selector, results);
-      }
+      // Live captions are handled directly by YouTubeCaptionHook.
       for (final selector in _youtubeBodySelectors) {
         _collect(document, selector, results);
       }
-      BilinguaXLogger.info('collect', 'YouTube total unique candidates collected: ${results.length}');
+      BilinguaXLogger.info('collect', 'YouTube body candidates collected: ${results.length}');
       return results;
     }
 

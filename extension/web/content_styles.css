@@ -26,6 +26,15 @@
   text-align: center;
 }
 
+.bilinguax-translation.bilinguax-yt-subtitle {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0.25em auto 0 auto;
+  pointer-events: none;
+  white-space: pre-wrap;
+}
+
 video::cue(.bilinguax-zh) {
   color: #fef08a;
 }

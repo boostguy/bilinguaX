@@ -18,6 +18,7 @@ import translatorDart from '../../extension/lib/services/translator.dart?raw';
 import googleTranslatorDart from '../../extension/lib/services/google_translator.dart?raw';
 import bingTranslatorDart from '../../extension/lib/services/bing_translator.dart?raw';
 import videoCaptionHookDart from '../../extension/lib/services/video_caption_hook.dart?raw';
+import youtubeCaptionHookDart from '../../extension/lib/services/youtube_caption_hook.dart?raw';
 import mutationWatcherDart from '../../extension/lib/observers/mutation_watcher.dart?raw';
 import iconSvg from '../../extension/web/icons/icon.svg?raw';
 import icon16Url from '../../extension/web/icons/icon16.png?url';
@@ -99,6 +100,12 @@ export function getExtensionFiles(config?: BilinguaXConfig): ExtensionFileEntry[
       language: 'dart',
       content: videoCaptionHookDart,
       description: 'Hooks native HTML5 <video> textTracks for X captions rendered via ::cue',
+    },
+    {
+      path: 'lib/services/youtube_caption_hook.dart',
+      language: 'dart',
+      content: youtubeCaptionHookDart,
+      description: 'Dedicated throttled YouTube live and rolling caption translator',
     },
     {
       path: 'lib/services/translator.dart',

@@ -5,6 +5,7 @@ import 'package:bilinguax/core/logger.dart';
 import 'package:bilinguax/models/bilinguax_config.dart';
 import 'package:bilinguax/observers/mutation_watcher.dart';
 import 'package:bilinguax/services/video_caption_hook.dart';
+import 'package:bilinguax/services/youtube_caption_hook.dart';
 import 'package:web/web.dart' as web;
 
 @JS('chrome.runtime.id')
@@ -25,7 +26,9 @@ const String _prevDisplayAttr = 'data-bilinguax-prev-display';
 BilinguaXConfig _config = const BilinguaXConfig();
 late final MutationWatcher _watcher;
 late final VideoCaptionHook _captionHook;
+late final YouTubeCaptionHook _ytCaptionHook;
 bool _isScanning = false;
+bool _rescanPending = false;
 bool _isTranslated = false;
 bool _contextInvalidated = false;
 
@@ -46,6 +49,7 @@ void _handleContextInvalidated([Object? err]) {
   if (_contextInvalidated) return;
   _contextInvalidated = true;
   _watcher.stop();
+  _ytCaptionHook.stop();
   BilinguaXLogger.warn(
     'content',
     'Extension context invalidated (extension was reloaded). '
@@ -329,6 +333,7 @@ int _countInjectedNodes() {
 
 int _clearInjectedNodes() {
   _captionHook.clearOverlays(web.document);
+  final ytCleared = _ytCaptionHook.clearOverlays(web.document);
 
   final hidden = web.document.querySelectorAll('[$_hiddenOrigAttr]');
   for (var i = 0; i < hidden.length; i++) {
@@ -341,7 +346,7 @@ int _clearInjectedNodes() {
   }
 
   final injected = web.document.querySelectorAll('.${DomFilter.translationClass}');
-  final clearedCount = injected.length;
+  final clearedCount = ytCleared + injected.length;
   for (var i = injected.length - 1; i >= 0; i--) {
     injected.item(i)?.parentNode?.removeChild(injected.item(i)!);
   }
@@ -362,14 +367,16 @@ Future<int> _scanPage({String trigger = 'auto'}) async {
     _handleContextInvalidated();
     return 0;
   }
-  if (_isScanning || !_config.enabled) {
-    BilinguaXLogger.info(
-      'content',
-      'Skip scan ($trigger): scanning=$_isScanning enabled=${_config.enabled}',
-    );
+  if (!_config.enabled) {
+    return _countInjectedNodes();
+  }
+  if (_isScanning) {
+    _rescanPending = true;
+    BilinguaXLogger.info('content', 'Scan already running; queued follow-up ($trigger)');
     return _countInjectedNodes();
   }
   _isScanning = true;
+  _rescanPending = false;
   final watch = Stopwatch()..start();
   var translatedNow = 0;
   var skipped = 0;
@@ -380,6 +387,8 @@ Future<int> _scanPage({String trigger = 'auto'}) async {
     final site = DomFilter.detectSite(hostname);
     if (site == TargetSite.x) {
       _captionHook.scanVideos(web.document);
+    } else if (site == TargetSite.youtube) {
+      _ytCaptionHook.attachAndSync(web.document);
     }
     final candidates = DomFilter.queryCandidates(web.document, site, _config);
 
@@ -476,11 +485,24 @@ Future<int> _scanPage({String trigger = 'auto'}) async {
     return _countInjectedNodes();
   } finally {
     _isScanning = false;
+    if (_rescanPending && _config.enabled && _isExtensionContextValid()) {
+      _rescanPending = false;
+      unawaited(_scanPage(trigger: 'queued'));
+    }
   }
 }
 
 Future<void> main() async {
   _captionHook = VideoCaptionHook(
+    getConfig: () => _config,
+    isContextValid: _isExtensionContextValid,
+    translateCue: (text) async {
+      final list = await _requestBatchTranslation([text], _config.provider);
+      return list != null && list.isNotEmpty ? list.first : null;
+    },
+  );
+
+  _ytCaptionHook = YouTubeCaptionHook(
     getConfig: () => _config,
     isContextValid: _isExtensionContextValid,
     translateCue: (text) async {
@@ -496,6 +518,10 @@ Future<void> main() async {
         return;
       }
       if (!_config.enabled) return;
+      final site = DomFilter.detectSite(web.window.location.hostname);
+      if (site == TargetSite.youtube) {
+        _ytCaptionHook.attachAndSync(web.document);
+      }
       BilinguaXLogger.info('observer', 'DOM mutation detected; triggering rescan');
       unawaited(_scanPage(trigger: 'mutation'));
     },
