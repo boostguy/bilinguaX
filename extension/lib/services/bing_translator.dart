@@ -5,44 +5,10 @@ import '../models/bilinguax_config.dart';
 import 'translator.dart';
 
 /// Bing / Microsoft Translator client targeting Traditional (`zh-Hant`) or Simplified (`zh-Hans`) Chinese.
-/// Uses Bing's native JSON array endpoint to translate multiple texts per request.
+/// Uses Edge's token-free `translatetext` endpoint to translate multiple texts per request.
 class BingTranslator implements TranslatorService {
-  String? _cachedToken;
-  DateTime? _tokenExpiry;
-
   @override
   TranslateProvider get provider => TranslateProvider.bing;
-
-  Future<String> _fetchAuthToken() async {
-    final now = DateTime.now();
-    if (_cachedToken != null && _tokenExpiry != null && now.isBefore(_tokenExpiry!)) {
-      BilinguaXLogger.info('bing', 'Reusing cached Edge auth token');
-      return _cachedToken!;
-    }
-
-    final watch = Stopwatch()..start();
-    final authUri = Uri.parse('https://edge.microsoft.com/translate/auth');
-    BilinguaXLogger.info('bing', 'Fetching Edge auth token...');
-    final response = await http.get(authUri).timeout(const Duration(seconds: 6));
-    watch.stop();
-
-    BilinguaXLogger.info(
-      'bing',
-      'Auth HTTP ${response.statusCode} in ${watch.elapsedMilliseconds}ms',
-    );
-    if (response.statusCode != 200) {
-      throw StateError('Bing auth returned HTTP ${response.statusCode}');
-    }
-
-    final token = response.body.trim();
-    if (token.isEmpty) {
-      throw const FormatException('Empty Bing auth token');
-    }
-
-    _cachedToken = token;
-    _tokenExpiry = now.add(const Duration(minutes: 8));
-    return token;
-  }
 
   @override
   Future<String> translate(
@@ -60,30 +26,25 @@ class BingTranslator implements TranslatorService {
   }) async {
     if (texts.isEmpty) return const <String>[];
 
-    final token = await _fetchAuthToken();
     final uri = Uri.https(
-      'api-edge.cognitive.microsofttranslator.com',
-      '/translate',
-      {'to': target.bingCode, 'api-version': '3.0'},
+      'edge.microsoft.com',
+      '/translate/translatetext',
+      {'to': target.bingCode, 'isEnterpriseClient': 'false'},
     );
 
     final totalChars = texts.fold<int>(0, (sum, item) => sum + item.length);
-    final payload = texts.map((text) => {'Text': text}).toList();
 
     final watch = Stopwatch()..start();
     BilinguaXLogger.info(
       'bing',
-      'POST /translate [${target.bingCode}] BATCH ${texts.length} item(s) ($totalChars chars)',
+      'POST /translate/translatetext [${target.bingCode}] BATCH ${texts.length} item(s) ($totalChars chars)',
     );
 
     final response = await http
         .post(
           uri,
-          headers: {
-            'Authorization': 'Bearer $token',
-            'Content-Type': 'application/json',
-          },
-          body: jsonEncode(payload),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode(texts),
         )
         .timeout(const Duration(seconds: 8));
     watch.stop();
@@ -92,12 +53,6 @@ class BingTranslator implements TranslatorService {
       'bing',
       'HTTP ${response.statusCode} in ${watch.elapsedMilliseconds}ms (${response.body.length} bytes)',
     );
-
-    if (response.statusCode == 401) {
-      BilinguaXLogger.warn('bing', 'Token expired (401); clearing cached auth token');
-      _cachedToken = null;
-      _tokenExpiry = null;
-    }
 
     if (response.statusCode != 200) {
       throw StateError('Bing Translator returned HTTP ${response.statusCode}');

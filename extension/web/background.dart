@@ -123,8 +123,8 @@ Future<Map<String, Object>> _handleBatch(
     }
   }
 
-  final maxItems = provider == TranslateProvider.bing ? 40 : 30;
-  final maxChars = provider == TranslateProvider.bing ? 9000 : 4500;
+  final maxItems = provider == TranslateProvider.bing ? 25 : 30;
+  final maxChars = provider == TranslateProvider.bing ? 4500 : 4500;
   final chunks = chunkTextsForBatch(
     uncachedUnique,
     maxItems: maxItems,
