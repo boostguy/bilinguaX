@@ -4,7 +4,8 @@ import '../core/logger.dart';
 import '../models/bilinguax_config.dart';
 import 'translator.dart';
 
-/// Google Translate client targeting Traditional (`zh-TW`) or Simplified (`zh-CN`) Chinese.
+/// Google Translate client targeting the selected [TargetLanguage]
+/// (`zh-CN`, `zh-TW`, `ja`, `ko`, or `es`).
 /// Combines multiple segments with a rare Unicode delimiter to cut API calls,
 /// falling back to individual requests only if a response splits unevenly.
 class GoogleTranslator implements TranslatorService {

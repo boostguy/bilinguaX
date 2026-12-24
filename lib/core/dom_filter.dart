@@ -232,6 +232,36 @@ class DomFilter {
     return hanCount / compact.length >= 0.25;
   }
 
+  /// Returns true when [rawText] already matches the selected [target] language.
+  static bool isAlreadyTargetLanguage(
+    String rawText,
+    TargetLanguage target, {
+    String langHint = '',
+  }) {
+    final lang = langHint.toLowerCase();
+    switch (target) {
+      case TargetLanguage.zhCN:
+      case TargetLanguage.zhTW:
+        return isAlreadyChinese(rawText, langHint: langHint);
+      case TargetLanguage.ja:
+        if (lang.startsWith('ja')) return true;
+        if (_hangulPattern.hasMatch(rawText)) return false;
+        final compact = _cleanForCounting(rawText).replaceAll(RegExp(r'\s+'), '');
+        if (compact.isEmpty) return false;
+        final kanaCount = _kanaPattern.allMatches(compact).length;
+        final hanCount = _hanPattern.allMatches(compact).length;
+        return kanaCount >= 2 && (kanaCount + hanCount) / compact.length >= 0.20;
+      case TargetLanguage.ko:
+        if (lang.startsWith('ko')) return true;
+        final compact = _cleanForCounting(rawText).replaceAll(RegExp(r'\s+'), '');
+        if (compact.isEmpty) return false;
+        final hangulCount = _hangulPattern.allMatches(compact).length;
+        return hangulCount / compact.length >= 0.25;
+      case TargetLanguage.es:
+        return lang.startsWith('es');
+    }
+  }
+
   static bool isSubtitleNode(web.Element element) {
     return element.matches('.ytp-caption-segment') ||
         element.matches('.captions-text > span') ||
@@ -385,8 +415,12 @@ class DomFilter {
       return const FilterVerdict(shouldTranslate: false, wordCount: 0, reason: 'No translatable text');
     }
 
-    if (isAlreadyChinese(text, langHint: langHint)) {
-      return FilterVerdict(shouldTranslate: false, wordCount: wordCount, reason: 'Already Chinese');
+    if (isAlreadyTargetLanguage(text, config.targetLanguage, langHint: langHint)) {
+      return FilterVerdict(
+        shouldTranslate: false,
+        wordCount: wordCount,
+        reason: 'Already ${config.targetLanguage.label}',
+      );
     }
 
     final subtitle = isSubtitleNode(element);

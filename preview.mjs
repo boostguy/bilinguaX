@@ -6,7 +6,7 @@ const PORT = Number(process.env.PORT || 3000);
 const ROOT = process.cwd();
 
 const STATIC_ASSETS = {
-  '/icon128.png': ['extension/web/icons/icon128.png', 'image/png'],
+  '/icon128.png': ['web/icons/icon128.png', 'image/png'],
   '/docs/demo-x-feed.png': ['docs/demo-x-feed.png', 'image/png'],
   '/docs/demo-youtube.png': ['docs/demo-youtube.png', 'image/png'],
   '/docs/demo-article.png': ['docs/demo-article.png', 'image/png'],
@@ -25,7 +25,7 @@ function escapeHtml(value) {
 
 function readManifest() {
   try {
-    const raw = fs.readFileSync(path.join(ROOT, 'extension/web/manifest.json'), 'utf8');
+    const raw = fs.readFileSync(path.join(ROOT, 'web/manifest.json'), 'utf8');
     return JSON.parse(raw);
   } catch {
     return { name: 'BilinguaX', version: 'unknown', description: '' };
@@ -38,7 +38,7 @@ function renderIndex() {
   const version = escapeHtml(manifest.version || '0.0.0');
   const description = escapeHtml(
     manifest.description ||
-      'Bilingual English-to-Chinese (zh-CN / zh-TW) Chrome extension written in Dart 3.',
+      'Bilingual Chrome extension written in Dart 3 (Simplified/Traditional Chinese, Japanese, Korean, Spanish).',
   );
 
   return `<!doctype html>
@@ -80,8 +80,7 @@ function renderIndex() {
 
       <section class="panel">
         <h2>Build the pure Dart 3 Chrome extension</h2>
-        <pre>cd extension
-make        # Compile Dart 3 bundles into dist/ (strips .deps/.map/.info.json)
+        <pre>make        # Compile Dart 3 bundles into dist/ (strips .deps/.map/.info.json)
 make zip    # Package build/bilinguaX.zip
 make crx    # Pack signed build/bilinguaX.crx</pre>
       </section>
@@ -89,11 +88,11 @@ make crx    # Pack signed build/bilinguaX.crx</pre>
       <div class="grid">
         <figure>
           <img src="/docs/demo-x-feed.png" alt="X Feed bilingual demo" />
-          <figcaption>X feed &amp; video subtitle bilingual append mode (Simplified Chinese default, Traditional Chinese selectable).</figcaption>
+          <figcaption>X feed &amp; video subtitle bilingual append mode (Simplified/Traditional Chinese, Japanese, Korean, Spanish — auto-detected from OS language on first run).</figcaption>
         </figure>
         <figure>
           <img src="/docs/demo-youtube.png" alt="YouTube live subtitle demo" />
-          <figcaption>YouTube live captions with adjustable subtitle size and unclipped overlay height.</figcaption>
+          <figcaption>YouTube live captions with 5-cue prefetching, origin font-size matching in yellow, and unclipped overlay height.</figcaption>
         </figure>
         <figure>
           <img src="/docs/demo-article.png" alt="Web article bilingual demo" />

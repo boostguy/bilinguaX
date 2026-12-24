@@ -4,10 +4,26 @@
   margin-bottom: 0.5em;
   padding-top: 0.25em;
   color: inherit;
-  font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+  font-family: "PingFang SC", "Noto Sans CJK SC", "Noto Sans TC", "Microsoft YaHei", "Microsoft JhengHei", system-ui, sans-serif;
   line-height: 1.6;
   font-weight: 400;
   border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+}
+
+.bilinguax-translation:lang(zh-Hant) {
+  font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+}
+
+.bilinguax-translation:lang(ja) {
+  font-family: "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Noto Sans CJK JP", "Yu Gothic", "Meiryo", sans-serif;
+}
+
+.bilinguax-translation:lang(ko) {
+  font-family: "Apple SD Gothic Neo", "Noto Sans CJK KR", "Malgun Gothic", sans-serif;
+}
+
+.bilinguax-translation:lang(es) {
+  font-family: inherit;
 }
 
 .bilinguax-translation.bilinguax-subtitle {
@@ -90,7 +106,7 @@ video::cue(.bilinguax-zh) {
 .bilinguax-para-zh {
   margin: 0.28em 0 1em 0;
   color: inherit;
-  font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+  font-family: inherit;
   line-height: 1.55;
   font-weight: 400;
   white-space: pre-wrap;

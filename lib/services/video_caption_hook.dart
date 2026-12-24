@@ -123,7 +123,10 @@ class VideoCaptionHook {
   bool _isCueEligible(String cleanText, BilinguaXConfig config) {
     if (cleanText.isEmpty) return false;
     final wordCount = DomFilter.countTranslatableUnits(cleanText);
-    if (wordCount == 0 || DomFilter.isAlreadyChinese(cleanText)) return false;
+    if (wordCount == 0 ||
+        DomFilter.isAlreadyTargetLanguage(cleanText, config.targetLanguage)) {
+      return false;
+    }
     if (!config.allowShortSubtitles && wordCount < config.minWords) return false;
     return true;
   }

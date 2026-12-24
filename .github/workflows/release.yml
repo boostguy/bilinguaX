@@ -17,9 +17,6 @@ permissions:
 jobs:
   build-and-release:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: extension
 
     steps:
       - name: Checkout repository
@@ -101,7 +98,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.meta.outputs.zip_name }}
-          path: extension/build/${{ steps.meta.outputs.zip_name }}
+          path: build/${{ steps.meta.outputs.zip_name }}
           retention-days: 30
 
       - name: Publish zip to GitHub Release

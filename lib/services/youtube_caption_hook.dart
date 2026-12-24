@@ -72,7 +72,10 @@ class YouTubeCaptionHook {
     final clean = normalizeYouTubeCaptionText(text);
     if (clean.isEmpty) return false;
     final wordCount = DomFilter.countTranslatableUnits(clean);
-    if (wordCount == 0 || DomFilter.isAlreadyChinese(clean)) return false;
+    if (wordCount == 0 ||
+        DomFilter.isAlreadyTargetLanguage(clean, config.targetLanguage)) {
+      return false;
+    }
     if (!config.allowShortSubtitles && wordCount < config.minWords) return false;
     return true;
   }
@@ -598,7 +601,8 @@ class YouTubeCaptionHook {
       }
 
       final wordCount = DomFilter.countTranslatableUnits(origText);
-      if (wordCount == 0 || DomFilter.isAlreadyChinese(origText)) {
+      if (wordCount == 0 ||
+          DomFilter.isAlreadyTargetLanguage(origText, config.targetLanguage)) {
         _removeSubtitle(win);
         continue;
       }

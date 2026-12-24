@@ -12,8 +12,11 @@ enum TranslateProvider {
 }
 
 enum TargetLanguage {
+  zhCN('zh-CN', 'zh-Hans', 'zh-Hans', 'Simplified Chinese'),
   zhTW('zh-TW', 'zh-Hant', 'zh-Hant', 'Traditional Chinese'),
-  zhCN('zh-CN', 'zh-Hans', 'zh-Hans', 'Simplified Chinese');
+  ja('ja', 'ja', 'ja', 'Japanese'),
+  ko('ko', 'ko', 'ko', 'Korean'),
+  es('es', 'es', 'es', 'Spanish');
 
   const TargetLanguage(this.id, this.bingCode, this.htmlLang, this.label);
   final String id;
@@ -21,10 +24,57 @@ enum TargetLanguage {
   final String htmlLang;
   final String label;
 
-  static TargetLanguage fromId(String? value) {
-    return value == 'zh-TW' || value == 'zh-Hant'
-        ? TargetLanguage.zhTW
-        : TargetLanguage.zhCN;
+  static TargetLanguage fromId(String? value, {TargetLanguage fallback = TargetLanguage.zhCN}) {
+    switch (value?.trim()) {
+      case 'zh-TW':
+      case 'zh-Hant':
+        return TargetLanguage.zhTW;
+      case 'zh-CN':
+      case 'zh-Hans':
+        return TargetLanguage.zhCN;
+      case 'ja':
+      case 'ja-JP':
+        return TargetLanguage.ja;
+      case 'ko':
+      case 'ko-KR':
+        return TargetLanguage.ko;
+      case 'es':
+      case 'es-ES':
+      case 'es-419':
+        return TargetLanguage.es;
+      default:
+        return fallback;
+    }
+  }
+
+  /// Maps a BCP-47 locale tag (e.g. `ja-JP`, `zh-HK`, `es-MX`) to a supported
+  /// [TargetLanguage], or `null` when that locale is not supported.
+  static TargetLanguage? tryFromLocale(String? locale) {
+    final raw = (locale ?? '').trim().toLowerCase().replaceAll('_', '-');
+    if (raw.isEmpty) return null;
+    if (raw == 'zh' || raw.startsWith('zh-')) {
+      if (raw.contains('-tw') ||
+          raw.contains('-hk') ||
+          raw.contains('-mo') ||
+          raw.contains('-hant')) {
+        return TargetLanguage.zhTW;
+      }
+      return TargetLanguage.zhCN;
+    }
+    if (raw == 'ja' || raw.startsWith('ja-')) return TargetLanguage.ja;
+    if (raw == 'ko' || raw.startsWith('ko-')) return TargetLanguage.ko;
+    if (raw == 'es' || raw.startsWith('es-')) return TargetLanguage.es;
+    return null;
+  }
+
+  /// Selects the first supported target language from an ordered list of
+  /// OS/browser locales, falling back to [TargetLanguage.zhCN].
+  static TargetLanguage detectFromLocales(Iterable<String> locales) {
+    for (final locale in locales) {
+      final matched = tryFromLocale(locale);
+      if (matched != null) return matched;
+    }
+    return TargetLanguage.zhCN;
   }
 }
 
@@ -53,6 +103,23 @@ class BilinguaXConfig {
     this.whitelistDomains = defaultWhitelistDomains,
     this.blacklistDomains = defaultBlacklistDomains,
   });
+
+  /// Storage keys to fetch without pre-filling `targetLanguage`, allowing
+  /// first-time runs to detect the user's OS/browser language cleanly.
+  static const List<String> storageKeys = [
+    'enabled',
+    'provider',
+    'targetLanguage',
+    'minWords',
+    'allowShortSubtitles',
+    'skipUiComponents',
+    'enableLogging',
+    'subtitleFontSize',
+    'translationOpacity',
+    'translationFontScale',
+    'whitelistDomains',
+    'blacklistDomains',
+  ];
 
   static const List<String> defaultWhitelistDomains = [
     'x.com',
@@ -190,7 +257,10 @@ class BilinguaXConfig {
         'blacklistDomains': blacklistDomains,
       };
 
-  factory BilinguaXConfig.fromMap(Map<Object?, Object?> raw) {
+  factory BilinguaXConfig.fromMap(
+    Map<Object?, Object?> raw, {
+    TargetLanguage defaultTargetLanguage = TargetLanguage.zhCN,
+  }) {
     final minRaw = raw['minWords'];
     final parsedMin = minRaw is num ? minRaw.toInt().clamp(1, 15) : 5;
     final subSizeRaw = raw['subtitleFontSize'];
@@ -199,11 +269,15 @@ class BilinguaXConfig {
     final parsedOp = opRaw is num ? opRaw.toDouble().clamp(0.4, 1.0) : 0.88;
     final scaleRaw = raw['translationFontScale'];
     final parsedScale = scaleRaw is num ? scaleRaw.toDouble().clamp(0.8, 1.15) : 0.94;
+    final rawTarget = raw['targetLanguage'];
+    final hasSavedTarget = rawTarget is String && rawTarget.trim().isNotEmpty;
 
     return BilinguaXConfig(
       enabled: raw['enabled'] is bool ? raw['enabled'] as bool : true,
       provider: TranslateProvider.fromId(raw['provider'] as String?),
-      targetLanguage: TargetLanguage.fromId(raw['targetLanguage'] as String?),
+      targetLanguage: hasSavedTarget
+          ? TargetLanguage.fromId(rawTarget, fallback: defaultTargetLanguage)
+          : defaultTargetLanguage,
       minWords: parsedMin,
       allowShortSubtitles:
           raw['allowShortSubtitles'] is bool ? raw['allowShortSubtitles'] as bool : true,

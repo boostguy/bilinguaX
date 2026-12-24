@@ -1,8 +1,8 @@
 # Dart & Chrome Extension artifacts
-extension/.dart_tool/
-extension/dist/
-extension/build/
-extension/keys/*.pem
+.dart_tool/
+dist/
+build/
+keys/*.pem
 *.crx
 *.zip
 *.deps

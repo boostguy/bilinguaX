@@ -1,11 +1,12 @@
 <p align="center">
-  <img src="extension/web/icons/icon128.png" width="72" height="72" alt="BilinguaX icon" />
+  <img src="web/icons/icon128.png" width="72" height="72" alt="BilinguaX icon" />
 </p>
 
 <h1 align="center">BilinguaX</h1>
 
 <p align="center">
-  A calm, bilingual English-to-Chinese (<code>zh-CN</code> default / <code>zh-TW</code>) Chrome Extension (MV3) written entirely in <strong>Dart 3</strong>.<br/>
+  A calm, bilingual Chrome Extension (MV3) written entirely in <strong>Dart 3</strong>.<br/>
+  Supports <strong>Simplified Chinese</strong>, <strong>Traditional Chinese</strong>, <strong>Japanese</strong>, <strong>Korean</strong>, and <strong>Spanish</strong> — auto-detecting your OS/browser language on first run.<br/>
   Built for X posts, X Trending, X video captions, YouTube live subtitles, and long-form web articles.
 </p>
 
@@ -14,7 +15,7 @@
 ## Demo
 
 ### X Feed & Video Subtitles
-Appends Simplified or Traditional Chinese (defaults to Simplified Chinese) directly beneath posts without replacing the original English text, skips navigation and action buttons, and overlays bilingual captions on X videos.
+Appends your target language directly beneath posts without replacing the original text, skips navigation and action buttons, and overlays bilingual captions on X videos.
 
 ![BilinguaX translating an X feed and video subtitle](docs/demo-x-feed.png)
 
@@ -38,8 +39,8 @@ Targets main article containers (`<main>`, `<article>`, `[role="main"]`) while i
 
 ## Features
 
-- **Bilingual append mode** — Never overwrites or removes original English text. Appends Simplified (`zh-CN` / `zh-Hans`, default) or Traditional (`zh-TW` / `zh-Hant`) Chinese right below each source block so you can skim naturally and toggle **Show Origin** anytime.
-- **Target language & dual engines** — Defaults to **Simplified Chinese (简体中文)** with instant switching to **Traditional Chinese (繁體中文)**, plus **Google Translate** or **Bing Translator** (token-free Edge `translatetext` endpoint) in the extension popup. Switching updates the active tab immediately.
+- **Bilingual append mode** — Never overwrites or removes original text. Appends your target language right below each source block with language-aware font stacks so you can skim naturally and toggle **Show Origin** anytime.
+- **5 target languages + OS auto-detection** — Supports **Simplified Chinese** (`zh-CN` / `zh-Hans`), **Traditional Chinese** (`zh-TW` / `zh-Hant`), **Japanese** (`ja`), **Korean** (`ko`), and **Spanish** (`es`). On first run, BilinguaX automatically selects the target language matching your OS/browser locale (falling back to Simplified Chinese), and you can switch anytime between **Google Translate** or **Bing Translator** (token-free Edge `translatetext` endpoint) in the popup. Switching updates the active tab immediately.
 - **X (Twitter) support**
   - Posts, replies, and multi-paragraph threads (preserving paragraph interleaving)
   - Inline **Show more** button proxy — clicking **Show more** expands the original post and automatically re-translates the full text
@@ -68,33 +69,33 @@ Targets main article containers (`<main>`, `<article>`, `[role="main"]`) while i
 .
 ├── .github/workflows/release.yml        # CI build & GitHub Release zip publisher
 ├── docs/                                # Demo screenshots used in this README
-└── extension/                           # Pure Dart 3 Chrome Extension (MV3)
-    ├── Makefile                         # Build, zip, crx, and clean targets
-    ├── pubspec.yaml
-    ├── lib/
-    │   ├── core/
-    │   │   ├── dom_filter.dart          # Site detection, selectors, UI exclusion, word counting
-    │   │   └── logger.dart              # Toggleable diagnostic logging
-    │   ├── models/
-    │   │   └── bilinguax_config.dart    # Settings, provider enum, domain policy rules
-    │   ├── observers/
-    │   │   └── mutation_watcher.dart    # Debounced SPA DOM observer
-    │   └── services/
-    │       ├── translator.dart          # Batch chunking & translator factory
-    │       ├── google_translator.dart   # Google Translate (zh-CN / zh-TW) client
-    │       ├── bing_translator.dart     # Bing Translator (zh-Hans / zh-Hant) client
-    │       ├── translation_cache.dart   # Two-bucket LRU cache (short persistent + long memory)
-    │       ├── daily_stats.dart         # Midnight-rolling daily API & cache stats tracker
-    │       ├── video_caption_hook.dart  # X video subtitles + 5-cue prefetching
-    │       ├── youtube_caption_cues.dart# YouTube timedtext cue parser & URL helpers
-    │       └── youtube_caption_hook.dart# YouTube live captions + 5-cue prefetching & font match
-    └── web/
-        ├── manifest.json                # Chrome Manifest V3 configuration
-        ├── background.dart              # Service worker (caching, batching, stats)
-        ├── content_script.dart          # Page scanner, Show more proxy, bilingual injector
-        ├── content_styles.css           # Bilingual block & subtitle styling
-        ├── popup.html / popup.css / popup.dart
-        └── icons/                       # Extension icons (SVG + 16/48/128 PNG)
+├── Makefile                             # Build, zip, crx, and clean targets
+├── pubspec.yaml
+├── lib/
+│   ├── core/
+│   │   ├── dom_filter.dart              # Site detection, selectors, UI & target-language checks
+│   │   ├── logger.dart                  # Toggleable diagnostic logging
+│   │   └── system_locale.dart           # First-run OS/browser locale detection
+│   ├── models/
+│   │   └── bilinguax_config.dart        # Settings, languages, provider enum, domain rules
+│   ├── observers/
+│   │   └── mutation_watcher.dart        # Debounced SPA DOM observer
+│   └── services/
+│       ├── translator.dart              # Batch chunking & translator factory
+│       ├── google_translator.dart       # Google Translate client (zh-CN/zh-TW/ja/ko/es)
+│       ├── bing_translator.dart         # Bing Translator token-free client
+│       ├── translation_cache.dart       # Two-bucket LRU cache (short persistent + long memory)
+│       ├── daily_stats.dart             # Midnight-rolling daily API & cache stats tracker
+│       ├── video_caption_hook.dart      # X video subtitles + 5-cue prefetching
+│       ├── youtube_caption_cues.dart    # YouTube timedtext cue parser & URL helpers
+│       └── youtube_caption_hook.dart    # YouTube live captions + 5-cue prefetching & font match
+└── web/
+    ├── manifest.json                    # Chrome Manifest V3 configuration
+    ├── background.dart                  # Service worker (caching, batching, stats)
+    ├── content_script.dart              # Page scanner, Show more proxy, bilingual injector
+    ├── content_styles.css               # Bilingual block, language font stacks & subtitle styling
+    ├── popup.html / popup.css / popup.dart
+    └── icons/                           # Extension icons (SVG + 16/48/128 PNG)
 ```
 
 ---
@@ -109,8 +110,6 @@ Targets main article containers (`<main>`, `<article>`, `[role="main"]`) while i
 ### Build Commands
 
 ```bash
-cd extension
-
 make        # Compile Dart 3 -> dist/ and bump manifest patch version
 make zip    # Build + create build/bilinguaX.zip (for Chrome Web Store)
 make crx    # Build + pack signed build/bilinguaX.crx (key saved in keys/extension.pem)
@@ -122,7 +121,7 @@ make help   # List available targets
 
 1. Open `chrome://extensions`
 2. Enable **Developer mode** (top right)
-3. Click **Load unpacked** and select `extension/dist/`
+3. Click **Load unpacked** and select `dist/`
 
 After rebuilding later, click the reload icon on the BilinguaX card in `chrome://extensions`.
 
@@ -151,11 +150,10 @@ No telemetry or analytics servers are used. All cache entries and daily stats re
 ## Development Checks
 
 ```bash
-cd extension
 dart analyze
 ```
 
-To keep your extension ID consistent when packing `.crx` files, keep `extension/keys/extension.pem` backed up securely and never commit it to Git (it is ignored by `.gitignore`).
+To keep your extension ID consistent when packing `.crx` files, keep `keys/extension.pem` backed up securely and never commit it to Git (it is ignored by `.gitignore`).
 
 ---
 

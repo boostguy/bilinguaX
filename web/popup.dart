@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:js_interop';
 import 'package:bilinguax/core/logger.dart';
+import 'package:bilinguax/core/system_locale.dart';
 import 'package:bilinguax/models/bilinguax_config.dart';
 import 'package:web/web.dart' as web;
 
@@ -212,9 +213,26 @@ Future<void> main() async {
     setButtonState(isTranslated);
   }
 
-  final stored = await _storageGet(const BilinguaXConfig().toMap().jsify()).toDart;
+  final osDefault = detectSystemTargetLanguage();
+  final stored = await _storageGet(BilinguaXConfig.storageKeys.jsify()).toDart;
   final raw = stored?.dartify();
-  final loaded = raw is Map ? BilinguaXConfig.fromMap(raw) : const BilinguaXConfig();
+  final hasSavedTarget =
+      raw is Map && raw['targetLanguage'] is String && (raw['targetLanguage'] as String).trim().isNotEmpty;
+  final loaded = raw is Map
+      ? BilinguaXConfig.fromMap(raw, defaultTargetLanguage: osDefault)
+      : BilinguaXConfig(targetLanguage: osDefault);
+
+  if (!hasSavedTarget) {
+    try {
+      await _storageSet({'targetLanguage': loaded.targetLanguage.id}.jsify()).toDart;
+      BilinguaXLogger.info(
+        'popup',
+        'First run: defaulted target language from OS/browser locale -> ${loaded.targetLanguage.id}',
+      );
+    } catch (_) {
+      // Ignore transient storage write errors.
+    }
+  }
 
   BilinguaXLogger.enabled = loaded.enableLogging;
   applyConfigToForm(loaded);
@@ -497,7 +515,10 @@ Future<void> main() async {
       if (map is Map && map['ok'] == true) {
         final count = map['count'] is int ? map['count'] as int : 0;
         final failed = map['failed'] is int ? map['failed'] as int : 0;
-        final skippedChinese = map['skippedChinese'] is int ? map['skippedChinese'] as int : 0;
+        final skippedTarget = map['skippedTarget'] is int ? map['skippedTarget'] as int : 0;
+        final targetLabel = map['targetLabel'] is String && (map['targetLabel'] as String).isNotEmpty
+            ? map['targetLabel'] as String
+            : updated.targetLanguage.label;
         final err = map['error']?.toString();
         setButtonState(count > 0);
         if (count > 0 && failed > 0) {
@@ -506,14 +527,14 @@ Future<void> main() async {
           statusText.textContent = 'Translated $count blocks.';
         } else if (failed > 0) {
           statusText.textContent = 'Translation failed: ${err ?? 'API error'}';
-        } else if (skippedChinese > 0) {
-          statusText.textContent = 'No translatable text found (already Chinese).';
+        } else if (skippedTarget > 0) {
+          statusText.textContent = 'No translatable text found (already in $targetLabel).';
         } else {
           statusText.textContent = 'No eligible text found.';
         }
         BilinguaXLogger.info(
           'popup',
-          'Translate completed: count=$count failed=$failed skippedChinese=$skippedChinese',
+          'Translate completed: count=$count failed=$failed skippedTarget=$skippedTarget',
         );
         unawaited(refreshDailyStats());
       } else if (map is Map && map['blocked'] == true) {

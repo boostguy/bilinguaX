@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:js_interop';
 import 'package:bilinguax/core/dom_filter.dart';
 import 'package:bilinguax/core/logger.dart';
+import 'package:bilinguax/core/system_locale.dart';
 import 'package:bilinguax/models/bilinguax_config.dart';
 import 'package:bilinguax/observers/mutation_watcher.dart';
 import 'package:bilinguax/services/video_caption_hook.dart';
@@ -39,13 +40,13 @@ class _BatchResult {
 class _ScanResult {
   final int count;
   final int failed;
-  final int skippedChinese;
+  final int skippedTarget;
   final String? error;
 
   const _ScanResult({
     required this.count,
     this.failed = 0,
-    this.skippedChinese = 0,
+    this.skippedTarget = 0,
     this.error,
   });
 }
@@ -113,15 +114,16 @@ void _handleContextInvalidated([Object? err]) {
 }
 
 Future<BilinguaXConfig> _loadConfig() async {
+  final osDefault = detectSystemTargetLanguage();
   if (!_isExtensionContextValid()) {
     _handleContextInvalidated();
-    return const BilinguaXConfig();
+    return BilinguaXConfig(targetLanguage: osDefault);
   }
   try {
-    final result = await _storageGet(const BilinguaXConfig().toMap().jsify()).toDart;
+    final result = await _storageGet(BilinguaXConfig.storageKeys.jsify()).toDart;
     final raw = result?.dartify();
     if (raw is Map) {
-      return BilinguaXConfig.fromMap(raw);
+      return BilinguaXConfig.fromMap(raw, defaultTargetLanguage: osDefault);
     }
   } catch (err) {
     if (_isInvalidatedError(err)) {
@@ -130,7 +132,7 @@ Future<BilinguaXConfig> _loadConfig() async {
       BilinguaXLogger.warn('content', 'Storage unavailable, using defaults: $err');
     }
   }
-  return const BilinguaXConfig();
+  return BilinguaXConfig(targetLanguage: osDefault);
 }
 
 Future<_BatchResult> _requestBatchTranslationResult(
@@ -496,7 +498,8 @@ Map<String, Object?> _scanResponsePayload(_ScanResult result) {
     'translated': result.count > 0,
     'count': result.count,
     'failed': result.failed,
-    'skippedChinese': result.skippedChinese,
+    'skippedTarget': result.skippedTarget,
+    'targetLabel': _config.targetLanguage.label,
     if (result.error != null) 'error': result.error,
   };
 }
@@ -543,7 +546,7 @@ Future<_ScanResult> _runScan({required String trigger}) async {
   final watch = Stopwatch()..start();
   var translatedNow = 0;
   var skipped = 0;
-  var skippedChinese = 0;
+  var skippedTarget = 0;
   var failed = 0;
   String? lastError;
 
@@ -591,8 +594,8 @@ Future<_ScanResult> _runScan({required String trigger}) async {
 
       if (!verdict.shouldTranslate) {
         skipped += 1;
-        if (verdict.reason.toLowerCase().contains('chinese')) {
-          skippedChinese += 1;
+        if (verdict.reason.startsWith('Already ') && verdict.reason != 'Already translated') {
+          skippedTarget += 1;
         }
         BilinguaXLogger.info(
           'filter',
@@ -619,7 +622,7 @@ Future<_ScanResult> _runScan({required String trigger}) async {
         final skipPara = effectiveParagraphs.length >= 2 &&
             (DomFilter.isLinkOnlyParagraph(para) ||
                 DomFilter.countTranslatableUnits(para, langHint: langHint) == 0 ||
-                DomFilter.isAlreadyChinese(para, langHint: langHint));
+                DomFilter.isAlreadyTargetLanguage(para, scanTarget, langHint: langHint));
         if (skipPara) {
           batchIndices.add(-1);
         } else {
@@ -710,7 +713,7 @@ Future<_ScanResult> _runScan({required String trigger}) async {
     final result = _ScanResult(
       count: totalInjected,
       failed: failed,
-      skippedChinese: skippedChinese,
+      skippedTarget: skippedTarget,
       error: lastError,
     );
     _lastScanResult = result;
@@ -724,7 +727,7 @@ Future<_ScanResult> _runScan({required String trigger}) async {
     final result = _ScanResult(
       count: _countInjectedNodes(),
       failed: failed,
-      skippedChinese: skippedChinese,
+      skippedTarget: skippedTarget,
       error: err.toString(),
     );
     _lastScanResult = result;
