@@ -221,10 +221,14 @@ void _appendTranslation(web.Element source, String translatedText) {
         : '${(_config.translationFontScale * 100).round()}%';
   }
 
-  // Never replace the original English words; append cleanly directly beneath.
+  // Never replace the original text; append cleanly directly beneath.
+  // For list items (<li>), append inside so HTML stays valid and bullet alignment is preserved.
   if (isSubtitle) {
     node.classList.add('bilinguax-subtitle');
     source.parentElement?.appendChild(node);
+  } else if (source.tagName.toUpperCase() == 'LI') {
+    node.classList.add('bilinguax-list-item');
+    source.appendChild(node);
   } else {
     source.insertAdjacentElement('afterend', node);
   }
@@ -348,6 +352,10 @@ void _resetElementTranslation(web.Element source) {
   final next = source.nextElementSibling;
   if (next != null && next.classList.contains(DomFilter.translationClass)) {
     next.remove();
+  }
+  final nested = source.querySelector('.${DomFilter.translationClass}');
+  if (nested != null) {
+    nested.remove();
   }
   if (source is web.HTMLElement && source.getAttribute(_hiddenOrigAttr) == 'true') {
     source.style.display = source.getAttribute(_prevDisplayAttr) ?? '';

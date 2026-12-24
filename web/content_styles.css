@@ -135,3 +135,8 @@ video::cue(.bilinguax-zh) {
   margin-bottom: 0.2em;
 }
 
+.bilinguax-translation.bilinguax-list-item {
+  margin-top: 0.28em;
+  margin-bottom: 0.15em;
+}
+

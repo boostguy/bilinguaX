@@ -29,26 +29,69 @@ class DomFilter {
     'BUTTON',
     'ASIDE',
     'SELECT',
+    'OPTION',
     'INPUT',
     'TEXTAREA',
     'LABEL',
+    'FORM',
+    'LEGEND',
+    'SUMMARY',
+    'DIALOG',
+    'CITE',
     'CODE',
     'PRE',
     'SCRIPT',
     'STYLE',
     'NOSCRIPT',
+    'TEMPLATE',
     'SVG',
     'PATH',
+    'MATH',
     'KBD',
+    'G-MENU',
+    'G-POPUP',
+    'G-SNACKBAR',
+    'G-DIALOG',
   };
 
+  static const String _nonContentSelector =
+      'script, style, noscript, template, svg, math, [hidden], [aria-hidden="true"]';
+
+  static const String _nonContentAncestorSelector =
+      'script, style, noscript, template, svg, math, pre, code, [hidden]';
+
   static const String _uiContainerSelector =
-      'nav, header, footer, aside, button, [role="button"], '
-      '[role="navigation"], [role="tab"], [role="menuitem"], '
-      '[role="toolbar"], [contenteditable="true"], [aria-hidden="true"]';
+      'nav, header, footer, aside, button, form, cite, [role="button"], '
+      '[role="navigation"], [role="tab"], [role="menuitem"], [role="menu"], '
+      '[role="dialog"], [role="listbox"], [role="combobox"], [role="option"], '
+      '[role="search"], [role="alert"], [role="status"], [role="tooltip"], '
+      '[role="toolbar"], [contenteditable="true"], [aria-hidden="true"], '
+      'g-menu, g-popup, g-snackbar, g-dialog';
 
   static const String _mainContainerSelector =
       'main, article, [role="main"], .post-content, .article-body, .entry-content';
+
+  static const List<String> _googleSearchSelectors = [
+    '#search h3',
+    '#search .VwiC3b',
+    '#search .hgKElc',
+    '#search .LGOjhe',
+    '#search .ILfuVd',
+    '#search [data-attrid="wa:/description"]',
+    '#search .wDYxhc p',
+    '#search .wDYxhc li',
+    '#rso .IsZvec',
+    '#search [data-sncf]',
+  ];
+
+  static const String _googleSearchExcludedAncestor =
+      '#botstuff, #footcnt, #top_nav, #hdtb, #appbar, g-menu, g-popup, '
+      'g-snackbar, g-dialog, [role="dialog"], [role="menu"]';
+
+  static final RegExp _googleHostPattern = RegExp(
+    r'(?:^|\.)google\.(?:com|[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2})$',
+    caseSensitive: false,
+  );
 
   static const List<String> _xPostSelectors = [
     '[data-testid="tweetText"]',
@@ -70,6 +113,15 @@ class DomFilter {
   static const List<String> _xTrendingSelectors = [
     'h1.text-title4',
     'p.text-body.text-primary',
+  ];
+
+  static const List<String> _xGrokSelectors = [
+    'div.wrap-break-word p',
+    'div.wrap-break-word li[data-streamdown="list-item"]',
+    'div.wrap-break-word [data-streamdown^="heading-"]',
+    'div.wrap-break-word blockquote',
+    'li[data-streamdown="list-item"]',
+    '[data-streamdown^="heading-"]',
   ];
 
   static const List<String> _xSubtitleSelectors = [
@@ -127,6 +179,18 @@ class DomFilter {
     return path == '/notifications' || path == '/notifications/';
   }
 
+  static bool isXGrokPath(String pathname) {
+    final path = pathname.toLowerCase();
+    return path == '/i/grok' || path.startsWith('/i/grok/');
+  }
+
+  static bool isGoogleSearchPage(String hostname, String pathname) {
+    final host = hostname.toLowerCase();
+    final path = pathname.toLowerCase();
+    return _googleHostPattern.hasMatch(host) &&
+        (path == '/search' || path.startsWith('/search/'));
+  }
+
   static bool isExcludedPage(String hostname, String pathname) {
     return detectSite(hostname) == TargetSite.x && isXNotificationsPath(pathname);
   }
@@ -168,10 +232,17 @@ class DomFilter {
     return tokens.every(_urlOrDomainTokenPattern.hasMatch);
   }
 
-  /// Reads element text while omitting inline `<button>` labels (e.g. X "Show more")
-  /// so UI action buttons are never sent to translation APIs.
+  /// Reads element text while omitting `<script>`, `<style>`, `<noscript>`,
+  /// `<template>`, `<svg>`, hidden nodes, inline `<button>` labels (e.g. X "Show more"),
+  /// and Grok citation pill links (`a[role="button"]`, `a[data-base-ui-click-trigger]`)
+  /// so code and UI badges are never sent to translation APIs.
   static String readCleanText(web.Element element) {
-    if (!isXPostNode(element) || element.querySelector('button') == null) {
+    final stripNonContent = element.querySelector(_nonContentSelector) != null;
+    final stripButtons = isXPostNode(element) && element.querySelector('button') != null;
+    final stripGrokNoise = isXGrokContentNode(element) &&
+        element.querySelector('button, a[role="button"], a[data-base-ui-click-trigger], [hidden]') !=
+            null;
+    if (!stripNonContent && !stripButtons && !stripGrokNoise) {
       return (element.textContent ?? '').trim();
     }
     final buf = StringBuffer();
@@ -183,7 +254,24 @@ class DomFilter {
         if (child.nodeType == web.Node.TEXT_NODE) {
           buf.write(child.textContent ?? '');
         } else if (child.nodeType == web.Node.ELEMENT_NODE && child is web.Element) {
-          if (child.tagName.toUpperCase() == 'BUTTON') continue;
+          final tag = child.tagName.toUpperCase();
+          if (stripNonContent &&
+              (tag == 'SCRIPT' ||
+                  tag == 'STYLE' ||
+                  tag == 'NOSCRIPT' ||
+                  tag == 'TEMPLATE' ||
+                  tag == 'SVG' ||
+                  tag == 'MATH' ||
+                  child.hasAttribute('hidden') ||
+                  child.getAttribute('aria-hidden') == 'true')) {
+            continue;
+          }
+          if ((stripButtons || stripGrokNoise) && tag == 'BUTTON') continue;
+          if (stripGrokNoise &&
+              (child.hasAttribute('hidden') ||
+                  child.matches('a[role="button"], a[data-base-ui-click-trigger]'))) {
+            continue;
+          }
           walk(child);
         }
       }
@@ -305,6 +393,23 @@ class DomFilter {
         element.matches('div[dir="auto"][lang]');
   }
 
+  static bool isXGrokContentNode(web.Element element) {
+    return element.matches('li[data-streamdown="list-item"]') ||
+        element.matches('[data-streamdown^="heading-"]') ||
+        element.closest('div.wrap-break-word') != null;
+  }
+
+  static bool _shouldSkipXGrokCandidate(web.Element element) {
+    if (element.closest('[data-streamdown="code-block"]') != null) {
+      return true;
+    }
+    if (element.tagName.toUpperCase() == 'P' &&
+        element.closest('li[data-streamdown="list-item"]') != null) {
+      return true;
+    }
+    return false;
+  }
+
   static List<web.Element> queryCandidates(
     web.Document document,
     TargetSite site,
@@ -313,16 +418,22 @@ class DomFilter {
     final results = <web.Element>[];
 
     if (site == TargetSite.x) {
-      if (isXNotificationsPath(document.location?.pathname ?? '')) {
+      final pathname = document.location?.pathname ?? '';
+      if (isXNotificationsPath(pathname)) {
         BilinguaXLogger.info('collect', 'X notifications page excluded; returning 0 candidates.');
         return results;
       }
       for (final selector in _xPostSelectors) {
         _collect(document, selector, results);
       }
-      if (isXTrendingPath(document.location?.pathname ?? '')) {
+      if (isXTrendingPath(pathname)) {
         for (final selector in _xTrendingSelectors) {
           _collect(document, selector, results);
+        }
+      }
+      if (isXGrokPath(pathname)) {
+        for (final selector in _xGrokSelectors) {
+          _collect(document, selector, results, skip: _shouldSkipXGrokCandidate);
         }
       }
       for (final selector in _xSubtitleSelectors) {
@@ -358,6 +469,34 @@ class DomFilter {
       return results;
     }
 
+    // Google Search: target only result titles, snippets, and rich answers.
+    final hostname = document.location?.hostname ?? '';
+    final pathname = document.location?.pathname ?? '';
+    if (isGoogleSearchPage(hostname, pathname)) {
+      for (final selector in _googleSearchSelectors) {
+        _collect(
+          document,
+          selector,
+          results,
+          skip: (el) =>
+              el.closest(_googleSearchExcludedAncestor) != null ||
+              el.closest(_nonContentAncestorSelector) != null ||
+              el.closest(_uiContainerSelector) != null ||
+              _isVisiblyHidden(el) ||
+              (el.matches('[data-sncf]') &&
+                  el.querySelector('.VwiC3b, h3, .hgKElc, .ILfuVd') != null) ||
+              (el.matches('.IsZvec') && el.querySelector('.VwiC3b') != null) ||
+              _hasAncestorIn(results, el) ||
+              _hasDescendantIn(results, el),
+        );
+      }
+      BilinguaXLogger.info(
+        'collect',
+        'Google Search total unique candidates collected: ${results.length}',
+      );
+      return results;
+    }
+
     // General web pages: restrict strictly to main body containers.
     final containers = document.querySelectorAll(_mainContainerSelector);
     BilinguaXLogger.info(
@@ -370,20 +509,65 @@ class DomFilter {
       final nodes = node.querySelectorAll('p, blockquote, li, h1, h2, h3, div, span');
       for (var j = 0; j < nodes.length; j++) {
         final el = nodes.item(j);
-        if (el is web.Element) {
-          if ((el.tagName == 'DIV' || el.tagName == 'SPAN') &&
-              el.querySelector('p, div, blockquote, ul, ol') != null) {
-            continue;
-          }
-          if (!_containsNode(results, el)) {
-            results.add(el);
-          }
+        if (el is! web.Element) continue;
+        if (el.closest(_nonContentAncestorSelector) != null ||
+            el.closest(_uiContainerSelector) != null ||
+            _isVisiblyHidden(el)) {
+          continue;
+        }
+        if ((el.tagName == 'DIV' || el.tagName == 'SPAN') &&
+            el.querySelector(
+                  'p, div, blockquote, ul, ol, h1, h2, h3, h4, h5, h6, '
+                  'table, pre, code, script, style, noscript, template, form',
+                ) !=
+                null) {
+          continue;
+        }
+        if (!_containsNode(results, el) && !_hasAncestorIn(results, el)) {
+          results.add(el);
         }
       }
     }
     BilinguaXLogger.info('collect', 'General page total unique candidates collected: ${results.length}');
 
     return results;
+  }
+
+  static bool _isVisiblyHidden(web.Element element) {
+    if (element.hasAttribute('hidden') || element.getAttribute('aria-hidden') == 'true') {
+      return true;
+    }
+    web.Element? current = element;
+    while (current != null) {
+      if (current.hasAttribute('hidden') || current.getAttribute('aria-hidden') == 'true') {
+        return true;
+      }
+      if (current is web.HTMLElement) {
+        final style = web.window.getComputedStyle(current);
+        if (style.display == 'none') return true;
+        if (current.isSameNode(element) && style.visibility == 'hidden') return true;
+      }
+      current = current.parentElement;
+    }
+    return false;
+  }
+
+  static bool _hasAncestorIn(List<web.Element> list, web.Element candidate) {
+    for (final existing in list) {
+      if (!existing.isSameNode(candidate) && existing.contains(candidate)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static bool _hasDescendantIn(List<web.Element> list, web.Element candidate) {
+    for (final existing in list) {
+      if (!existing.isSameNode(candidate) && candidate.contains(existing)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   static bool _containsNode(List<web.Element> list, web.Element candidate) {
@@ -396,13 +580,16 @@ class DomFilter {
   static void _collect(
     web.Document document,
     String selector,
-    List<web.Element> out,
-  ) {
+    List<web.Element> out, {
+    bool Function(web.Element element)? skip,
+  }) {
     final list = document.querySelectorAll(selector);
     var added = 0;
     for (var i = 0; i < list.length; i++) {
       final node = list.item(i);
-      if (node is web.Element && !_containsNode(out, node)) {
+      if (node is web.Element &&
+          (skip == null || !skip(node)) &&
+          !_containsNode(out, node)) {
         out.add(node);
         added += 1;
       }
@@ -445,6 +632,14 @@ class DomFilter {
 
     final subtitle = isSubtitleNode(element);
     final xPost = isXPostNode(element);
+
+    if (element.closest(_nonContentAncestorSelector) != null) {
+      return const FilterVerdict(
+        shouldTranslate: false,
+        wordCount: 0,
+        reason: 'Excluded non-content element',
+      );
+    }
 
     if (config.skipUiComponents) {
       if (_excludedTags.contains(element.tagName.toUpperCase())) {

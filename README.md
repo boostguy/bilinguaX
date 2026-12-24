@@ -82,6 +82,7 @@ Reads only the story (`<main>`, `<article>`, `[role="main"]`)—leaving headers,
   - **Show more** proxy: expands the original post and automatically re-translates the full text  
   - Community Notes (`birdwatchPivot`) with citation-only link paragraphs skipped  
   - **X Trending** (`/i/trending/*`): translates headlines (`h1.text-title4`) and summaries (`p.text-body.text-primary`) without touching sidebar chrome  
+  - **X Grok** (`/i/grok/*`): translates response paragraphs, headings, and list items while skipping inline citation pill links and code blocks  
   - Skips the **Notifications** overview (`/notifications`) while keeping post-rich subpaths like `/notifications/device_follow` translated  
   - Video caption overlay with **5-cue lookahead prefetching**
 
