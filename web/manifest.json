@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "BilinguaX",
-  "version": "1.2.28",
-  "description": "Bilingual English-to-Traditional-Chinese reader focused on X posts, YouTube subtitles, and main article text.",
+  "version": "1.2.25",
+  "description": "Bilingual reader for X posts, YouTube captions, and articles across 10 languages with Google, Bing, and MyMemory (free).",
   "permissions": [
     "storage",
     "activeTab"
@@ -10,7 +10,8 @@
   "host_permissions": [
     "https://translate.googleapis.com/*",
     "https://edge.microsoft.com/*",
-    "https://api-edge.cognitive.microsofttranslator.com/*"
+    "https://api-edge.cognitive.microsofttranslator.com/*",
+    "https://api.mymemory.translated.net/*"
   ],
   "background": {
     "service_worker": "background.dart.js",

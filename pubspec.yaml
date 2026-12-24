@@ -1,5 +1,5 @@
 name: bilinguax
-description: Bilingual Chrome Extension (MV3) written in Dart 3 supporting Chinese (Simplified/Traditional), Japanese, Korean, and Spanish.
+description: Bilingual Chrome Extension (MV3) written in Dart 3 supporting 10 global languages (including Arabic RTL) via Google, Bing, and MyMemory (free).
 version: 1.2.25
 publish_to: none
 

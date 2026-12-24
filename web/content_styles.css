@@ -22,8 +22,27 @@
   font-family: "Apple SD Gothic Neo", "Noto Sans CJK KR", "Malgun Gothic", sans-serif;
 }
 
-.bilinguax-translation:lang(es) {
+.bilinguax-translation:lang(es),
+.bilinguax-translation:lang(fr),
+.bilinguax-translation:lang(de),
+.bilinguax-translation:lang(pt) {
   font-family: inherit;
+}
+
+.bilinguax-translation:lang(ar),
+.bilinguax-para-zh:lang(ar) {
+  direction: rtl;
+  text-align: right;
+  font-family: "Noto Naskh Arabic", "Noto Sans Arabic", "Geeza Pro", "Segoe UI", Tahoma, sans-serif;
+}
+
+.bilinguax-translation.bilinguax-subtitle:lang(ar) {
+  text-align: center;
+}
+
+.bilinguax-translation:lang(hi),
+.bilinguax-para-zh:lang(hi) {
+  font-family: "Noto Sans Devanagari", "Kohinoor Devanagari", "Nirmala UI", "Mangal", sans-serif;
 }
 
 .bilinguax-translation.bilinguax-subtitle {

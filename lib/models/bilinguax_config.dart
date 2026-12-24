@@ -1,13 +1,21 @@
 enum TranslateProvider {
   google('google', 'Google Translate'),
-  bing('bing', 'Bing Translator');
+  bing('bing', 'Bing Translator'),
+  mymemory('mymemory', 'MyMemory (Free)');
 
   const TranslateProvider(this.id, this.label);
   final String id;
   final String label;
 
   static TranslateProvider fromId(String? value) {
-    return value == 'bing' ? TranslateProvider.bing : TranslateProvider.google;
+    switch (value) {
+      case 'bing':
+        return TranslateProvider.bing;
+      case 'mymemory':
+        return TranslateProvider.mymemory;
+      default:
+        return TranslateProvider.google;
+    }
   }
 }
 
@@ -16,7 +24,12 @@ enum TargetLanguage {
   zhTW('zh-TW', 'zh-Hant', 'zh-Hant', 'Traditional Chinese'),
   ja('ja', 'ja', 'ja', 'Japanese'),
   ko('ko', 'ko', 'ko', 'Korean'),
-  es('es', 'es', 'es', 'Spanish');
+  es('es', 'es', 'es', 'Spanish'),
+  fr('fr', 'fr', 'fr', 'French'),
+  de('de', 'de', 'de', 'German'),
+  pt('pt', 'pt', 'pt', 'Portuguese'),
+  ar('ar', 'ar', 'ar', 'Arabic'),
+  hi('hi', 'hi', 'hi', 'Hindi');
 
   const TargetLanguage(this.id, this.bingCode, this.htmlLang, this.label);
   final String id;
@@ -24,30 +37,53 @@ enum TargetLanguage {
   final String htmlLang;
   final String label;
 
+  bool get isRtl => this == TargetLanguage.ar;
+
   static TargetLanguage fromId(String? value, {TargetLanguage fallback = TargetLanguage.zhCN}) {
-    switch (value?.trim()) {
-      case 'zh-TW':
-      case 'zh-Hant':
+    final normalized = (value ?? '').trim().toLowerCase().replaceAll('_', '-');
+    switch (normalized) {
+      case 'zh-tw':
+      case 'zh-hant':
         return TargetLanguage.zhTW;
-      case 'zh-CN':
-      case 'zh-Hans':
+      case 'zh-cn':
+      case 'zh-hans':
         return TargetLanguage.zhCN;
       case 'ja':
-      case 'ja-JP':
+      case 'ja-jp':
         return TargetLanguage.ja;
       case 'ko':
-      case 'ko-KR':
+      case 'ko-kr':
         return TargetLanguage.ko;
       case 'es':
-      case 'es-ES':
+      case 'es-es':
       case 'es-419':
         return TargetLanguage.es;
+      case 'fr':
+      case 'fr-fr':
+      case 'fr-ca':
+        return TargetLanguage.fr;
+      case 'de':
+      case 'de-de':
+      case 'de-at':
+      case 'de-ch':
+        return TargetLanguage.de;
+      case 'pt':
+      case 'pt-br':
+      case 'pt-pt':
+        return TargetLanguage.pt;
+      case 'ar':
+      case 'ar-sa':
+      case 'ar-eg':
+        return TargetLanguage.ar;
+      case 'hi':
+      case 'hi-in':
+        return TargetLanguage.hi;
       default:
-        return fallback;
+        return tryFromLocale(normalized) ?? fallback;
     }
   }
 
-  /// Maps a BCP-47 locale tag (e.g. `ja-JP`, `zh-HK`, `es-MX`) to a supported
+  /// Maps a BCP-47 locale tag (e.g. `ja-JP`, `zh-HK`, `pt-BR`, `ar-SA`) to a supported
   /// [TargetLanguage], or `null` when that locale is not supported.
   static TargetLanguage? tryFromLocale(String? locale) {
     final raw = (locale ?? '').trim().toLowerCase().replaceAll('_', '-');
@@ -64,6 +100,11 @@ enum TargetLanguage {
     if (raw == 'ja' || raw.startsWith('ja-')) return TargetLanguage.ja;
     if (raw == 'ko' || raw.startsWith('ko-')) return TargetLanguage.ko;
     if (raw == 'es' || raw.startsWith('es-')) return TargetLanguage.es;
+    if (raw == 'fr' || raw.startsWith('fr-')) return TargetLanguage.fr;
+    if (raw == 'de' || raw.startsWith('de-')) return TargetLanguage.de;
+    if (raw == 'pt' || raw.startsWith('pt-')) return TargetLanguage.pt;
+    if (raw == 'ar' || raw.startsWith('ar-')) return TargetLanguage.ar;
+    if (raw == 'hi' || raw.startsWith('hi-')) return TargetLanguage.hi;
     return null;
   }
 

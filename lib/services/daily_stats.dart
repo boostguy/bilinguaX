@@ -33,6 +33,7 @@ class DailyStats {
   int _charsSent = 0;
   int _googleRequests = 0;
   int _bingRequests = 0;
+  int _mymemoryRequests = 0;
   int _errors = 0;
 
   Future<void>? _loadFuture;
@@ -65,6 +66,7 @@ class DailyStats {
     _charsSent = 0;
     _googleRequests = 0;
     _bingRequests = 0;
+    _mymemoryRequests = 0;
     _errors = 0;
   }
 
@@ -113,6 +115,11 @@ class DailyStats {
     return _bingRequests;
   }
 
+  int get mymemoryRequests {
+    _rolloverIfNeeded();
+    return _mymemoryRequests;
+  }
+
   int get errors {
     _rolloverIfNeeded();
     return _errors;
@@ -148,6 +155,7 @@ class DailyStats {
       _charsSent += _readInt(stored, 'charsSent');
       _googleRequests += _readInt(stored, 'googleRequests');
       _bingRequests += _readInt(stored, 'bingRequests');
+      _mymemoryRequests += _readInt(stored, 'mymemoryRequests');
       _errors += _readInt(stored, 'errors');
     } catch (_) {
       // Never block translation requests if stats storage fails.
@@ -172,10 +180,13 @@ class DailyStats {
     _shortCacheHits += shortCacheHits;
     _longCacheHits += longCacheHits;
     _cacheHits += addedHits;
-    if (provider == TranslateProvider.bing) {
-      _bingRequests += apiCalls;
-    } else {
-      _googleRequests += apiCalls;
+    switch (provider) {
+      case TranslateProvider.bing:
+        _bingRequests += apiCalls;
+      case TranslateProvider.mymemory:
+        _mymemoryRequests += apiCalls;
+      case TranslateProvider.google:
+        _googleRequests += apiCalls;
     }
     _scheduleSave();
   }
@@ -197,6 +208,7 @@ class DailyStats {
     _charsSent = 0;
     _googleRequests = 0;
     _bingRequests = 0;
+    _mymemoryRequests = 0;
     _errors = 0;
     _dirty = true;
     await flush();
@@ -214,6 +226,7 @@ class DailyStats {
       'charsSent': _charsSent,
       'googleRequests': _googleRequests,
       'bingRequests': _bingRequests,
+      'mymemoryRequests': _mymemoryRequests,
       'errors': _errors,
       'totalLookups': totalLookups,
       'hitRatePercent': hitRatePercent,

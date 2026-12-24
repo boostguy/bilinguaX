@@ -92,6 +92,8 @@ class DomFilter {
   static final RegExp _hanPattern = RegExp(r'[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]');
   static final RegExp _kanaPattern = RegExp(r'[\u3040-\u309f\u30a0-\u30ff]');
   static final RegExp _hangulPattern = RegExp(r'[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]');
+  static final RegExp _arabicPattern = RegExp(r'[\u0600-\u06ff]');
+  static final RegExp _devanagariPattern = RegExp(r'[\u0900-\u097f]');
   static final RegExp _thaiPattern = RegExp(r'[\u0e00-\u0e7f]');
   static final RegExp _spacedWordPattern = RegExp(
     r"[\p{L}]+(?:['’][\p{L}]+)*",
@@ -259,6 +261,24 @@ class DomFilter {
         return hangulCount / compact.length >= 0.25;
       case TargetLanguage.es:
         return lang.startsWith('es');
+      case TargetLanguage.fr:
+        return lang.startsWith('fr');
+      case TargetLanguage.de:
+        return lang.startsWith('de');
+      case TargetLanguage.pt:
+        return lang.startsWith('pt');
+      case TargetLanguage.ar:
+        if (lang.startsWith('ar')) return true;
+        final compact = _cleanForCounting(rawText).replaceAll(RegExp(r'\s+'), '');
+        if (compact.isEmpty) return false;
+        final arabicCount = _arabicPattern.allMatches(compact).length;
+        return arabicCount / compact.length >= 0.25;
+      case TargetLanguage.hi:
+        if (lang.startsWith('hi')) return true;
+        final compact = _cleanForCounting(rawText).replaceAll(RegExp(r'\s+'), '');
+        if (compact.isEmpty) return false;
+        final devanagariCount = _devanagariPattern.allMatches(compact).length;
+        return devanagariCount / compact.length >= 0.25;
     }
   }
 

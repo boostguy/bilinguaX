@@ -175,6 +175,11 @@ class YouTubeCaptionHook {
 
     captionWindow.classList.add(expandedWindowClass);
     node.setAttribute('lang', config.targetLanguage.htmlLang);
+    if (config.targetLanguage.isRtl) {
+      node.setAttribute('dir', 'rtl');
+    } else {
+      node.removeAttribute('dir');
+    }
     node.setAttribute('data-bilinguax-provider', config.provider.id);
     node.setAttribute('data-bilinguax-target', config.targetLanguage.id);
     _applyMatchedCaptionStyle(captionWindow, node);

@@ -38,7 +38,7 @@ function renderIndex() {
   const version = escapeHtml(manifest.version || '0.0.0');
   const description = escapeHtml(
     manifest.description ||
-      'Bilingual Chrome extension written in Dart 3 (Simplified/Traditional Chinese, Japanese, Korean, Spanish).',
+      'Bilingual Chrome extension written in Dart 3 across 10 languages with Google, Bing, and MyMemory (free).',
   );
 
   return `<!doctype html>
@@ -88,7 +88,7 @@ make crx    # Pack signed build/bilinguaX.crx</pre>
       <div class="grid">
         <figure>
           <img src="/docs/demo-x-feed.png" alt="X Feed bilingual demo" />
-          <figcaption>X feed &amp; video subtitle bilingual append mode (Simplified/Traditional Chinese, Japanese, Korean, Spanish — auto-detected from OS language on first run).</figcaption>
+          <figcaption>X feed &amp; video subtitle bilingual append mode (10 languages including Arabic RTL — auto-detected from OS language on first run).</figcaption>
         </figure>
         <figure>
           <img src="/docs/demo-youtube.png" alt="YouTube live subtitle demo" />

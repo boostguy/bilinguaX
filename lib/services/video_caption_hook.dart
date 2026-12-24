@@ -178,6 +178,11 @@ class VideoCaptionHook {
     }
 
     overlay.setAttribute('lang', config.targetLanguage.htmlLang);
+    if (config.targetLanguage.isRtl) {
+      overlay.setAttribute('dir', 'rtl');
+    } else {
+      overlay.removeAttribute('dir');
+    }
     overlay.setAttribute('data-bilinguax-provider', config.provider.id);
     overlay.setAttribute('data-bilinguax-target', config.targetLanguage.id);
     overlay.style.opacity = '1';

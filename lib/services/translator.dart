@@ -1,6 +1,7 @@
 import '../models/bilinguax_config.dart';
 import 'bing_translator.dart';
 import 'google_translator.dart';
+import 'mymemory_translator.dart';
 
 abstract interface class TranslatorService {
   TranslateProvider get provider;
@@ -20,6 +21,8 @@ TranslatorService createTranslator(TranslateProvider provider) {
       return GoogleTranslator();
     case TranslateProvider.bing:
       return BingTranslator();
+    case TranslateProvider.mymemory:
+      return MyMemoryTranslator();
   }
 }
 

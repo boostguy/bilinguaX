@@ -103,6 +103,7 @@ Future<void> main() async {
     final chars = readStatInt(stats, 'charsSent');
     final google = readStatInt(stats, 'googleRequests');
     final bing = readStatInt(stats, 'bingRequests');
+    final mymemory = readStatInt(stats, 'mymemoryRequests');
     final errors = readStatInt(stats, 'errors');
     final shortStored = readStatInt(payload, 'shortCacheSize');
     final longStored = readStatInt(payload, 'longCacheSize');
@@ -113,7 +114,7 @@ Future<void> main() async {
     statHitRate.textContent = '$rate%';
     statHitBreakdown.textContent = '$shortHits / $longHits';
     statCharsSent.textContent = formatCompact(chars);
-    statProviders.textContent = '$google / $bing';
+    statProviders.textContent = '$google / $bing / $mymemory';
     statCacheStored.textContent = '$shortStored S · $longStored L';
     statErrors.textContent = errors.toString();
     statErrors.className = errors > 0 ? 'mono stat-err' : 'mono';

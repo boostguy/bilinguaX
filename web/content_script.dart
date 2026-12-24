@@ -208,6 +208,11 @@ void _appendTranslation(web.Element source, String translatedText) {
 
   if (node is web.HTMLElement) {
     node.setAttribute('lang', _config.targetLanguage.htmlLang);
+    if (_config.targetLanguage.isRtl) {
+      node.setAttribute('dir', 'rtl');
+    } else {
+      node.removeAttribute('dir');
+    }
     node.setAttribute('data-bilinguax-provider', _config.provider.id);
     node.setAttribute('data-bilinguax-target', _config.targetLanguage.id);
     node.style.opacity = isSubtitle ? '1' : _config.translationOpacity.toStringAsFixed(2);
@@ -432,6 +437,11 @@ void _appendInterleavedTranslation(
         ..textContent = zh;
       if (zhDiv is web.HTMLElement) {
         zhDiv.setAttribute('lang', _config.targetLanguage.htmlLang);
+        if (_config.targetLanguage.isRtl) {
+          zhDiv.setAttribute('dir', 'rtl');
+        } else {
+          zhDiv.removeAttribute('dir');
+        }
         zhDiv.style.opacity = opacityStr;
         zhDiv.style.fontSize = fontSizeStr;
       }

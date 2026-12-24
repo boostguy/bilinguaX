@@ -123,7 +123,9 @@ Future<Map<String, Object>> _handleBatch(
     }
   }
 
-  final maxItems = provider == TranslateProvider.bing ? 25 : 30;
+  final maxItems = provider == TranslateProvider.mymemory
+      ? 9
+      : (provider == TranslateProvider.bing ? 25 : 30);
   final maxChars = provider == TranslateProvider.bing ? 4500 : 4500;
   final chunks = chunkTextsForBatch(
     uncachedUnique,
@@ -136,7 +138,7 @@ Future<Map<String, Object>> _handleBatch(
   var charsSent = 0;
 
   for (final chunk in chunks) {
-    apiCalls += 1;
+    apiCalls += provider == TranslateProvider.mymemory ? chunk.length : 1;
     for (final item in chunk) {
       charsSent += item.length;
     }

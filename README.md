@@ -11,8 +11,8 @@
 
 <p align="center">
   <sub>
-    <strong>简体中文</strong> · <strong>繁體中文</strong> · <strong>日本語</strong> · <strong>한국어</strong> · <strong>Español</strong><br/>
-    Pure Dart 3 · Chrome MV3 · Dual Engines (Google &amp; Bing) · Zero Telemetry · v1.2
+    <strong>简体中文</strong> · <strong>繁體中文</strong> · <strong>日本語</strong> · <strong>한국어</strong> · <strong>Español</strong> · <strong>Français</strong> · <strong>Deutsch</strong> · <strong>Português</strong> · <strong>العربية</strong> · <strong>हिन्दी</strong><br/>
+    Pure Dart 3 · Chrome MV3 · 3 Free Engines (Google, Bing &amp; MyMemory) · Zero Telemetry · v1.2
   </sub>
 </p>
 
@@ -63,7 +63,7 @@ Reads only the story (`<main>`, `<article>`, `[role="main"]`)—leaving headers,
 | **Buttons, nav & UI chrome** | Frequently broken | Intelligently skipped |
 | **Live video captions** | Missing or lagging | **5-cue lookahead prefetch** + font-size match |
 | **Language setup** | Manual every time | **Auto-detects your OS/browser language on first run** |
-| **Translation engines** | Locked to one | Instant switch: **Google Translate** or **Bing Translator** |
+| **Translation engines** | Locked to one | Instant switch: **Google**, **Bing**, or **MyMemory (Free)** |
 | **Repeat API calls** | Redundant & slow | **Two-bucket LRU cache** (persistent + in-memory) |
 | **Privacy & tracking** | Accounts & analytics | **Zero servers, zero accounts, zero telemetry** |
 
@@ -71,11 +71,11 @@ Reads only the story (`<main>`, `<article>`, `[role="main"]`)—leaving headers,
 
 ## Built for How You Actually Browse
 
-- **5 global languages — zero setup**  
-  **Simplified Chinese** (`zh-CN`), **Traditional Chinese** (`zh-TW`), **Japanese** (`ja`), **Korean** (`ko`), and **Spanish** (`es`) with language-aware font stacks for crisp native typography. On first launch, BilinguaX detects your OS/browser locale automatically and locks in your choice without overwriting manual changes later.
+- **10 global languages — zero setup (with Arabic RTL)**  
+  **Simplified Chinese** (`zh-CN`), **Traditional Chinese** (`zh-TW`), **Japanese** (`ja`), **Korean** (`ko`), **Spanish** (`es`), **French** (`fr`), **German** (`de`), **Portuguese** (`pt`), **Arabic** (`ar`, full `dir="rtl"` right-aligned reading blocks), and **Hindi** (`hi`)—with language-aware font stacks for crisp native typography. On first launch, BilinguaX detects your OS/browser locale automatically and locks in your choice without overwriting manual changes later.
 
-- **Dual engines, instant hot-swap**  
-  Flip between **Google Translate** and **Bing Translator** (token-free Edge `translatetext` endpoint) directly in the popup. Your active tab updates immediately—no reload required.
+- **3 free engines, instant hot-swap**  
+  Flip between **Google Translate**, **Bing Translator** (token-free Edge `translatetext` endpoint), and **MyMemory (Free)** (no API key required; prioritizes neural MT matches over crowd-sourced memory) directly in the popup. Your active tab updates immediately—no reload required.
 
 - **Surgical X (Twitter) intelligence**  
   - Posts, replies, quote tweets, and multi-paragraph threads (paragraph-by-paragraph interleaving)  
@@ -102,9 +102,9 @@ Reads only the story (`<main>`, `<article>`, `[role="main"]`)—leaving headers,
 ## Where We’re Going Next
 
 1. **Today — Global Core (`v1.2`)**  
-   5 flagship languages, OS auto-detection, dual engines, X + YouTube prefetching, web articles, and clean CI releases.
+   10 flagship languages (including Arabic RTL), OS auto-detection, 3 free engines (Google, Bing & MyMemory), X + YouTube prefetching, web articles, Dark-Mode-ready icon, and clean CI releases.
 2. **Next — More Languages, Everywhere**  
-   Expanding into French, German, Portuguese, Arabic, Hindi, and Southeast Asian scripts—plus broader live-caption support across podcasts and global video platforms.
+   Expanding into Vietnamese, Italian, Russian, Indonesian, Thai, and Turkish—plus broader live-caption support across podcasts and global video platforms.
 3. **Horizon — The Universal Reading Layer**  
    Making bilingual reading feel as native and effortless as dark mode—turning curiosity into understanding for millions of readers worldwide.
 
@@ -156,8 +156,9 @@ Push a version tag (e.g. `git tag v1.2.25 && git push origin v1.2.25`) or run th
 │   │   └── mutation_watcher.dart        # Debounced SPA DOM observer
 │   └── services/
 │       ├── translator.dart              # Batch chunking & translator factory
-│       ├── google_translator.dart       # Google Translate client (zh-CN/zh-TW/ja/ko/es)
+│       ├── google_translator.dart       # Google Translate client (10 languages)
 │       ├── bing_translator.dart         # Bing Translator token-free client
+│       ├── mymemory_translator.dart     # MyMemory free client (no API key, neural MT preference)
 │       ├── translation_cache.dart       # Two-bucket LRU cache (short persistent + long memory)
 │       ├── daily_stats.dart             # Midnight-rolling daily API & cache stats tracker
 │       ├── video_caption_hook.dart      # X video subtitles + 5-cue prefetching
@@ -182,6 +183,7 @@ Push a version tag (e.g. `git tag v1.2.25 && git push origin v1.2.25`) or run th
 | `activeTab` | Reads the active tab's hostname and sends Translate / Show Origin actions from the popup |
 | `https://translate.googleapis.com/*` | Calls Google Translate when selected |
 | `https://edge.microsoft.com/*` | Calls Bing Translator's token-free `translatetext` endpoint when selected (`api-edge.cognitive.microsofttranslator.com/*` remains in `manifest.json` for legacy compatibility) |
+| `https://api.mymemory.translated.net/*` | Calls MyMemory's free public translation API when selected |
 
 No analytics servers. No tracking pixels. No accounts. Everything stays in your browser.
 

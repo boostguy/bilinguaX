@@ -5,7 +5,7 @@ import '../models/bilinguax_config.dart';
 import 'translator.dart';
 
 /// Google Translate client targeting the selected [TargetLanguage]
-/// (`zh-CN`, `zh-TW`, `ja`, `ko`, or `es`).
+/// (`zh-CN`, `zh-TW`, `ja`, `ko`, `es`, `fr`, `de`, `pt`, `ar`, or `hi`).
 /// Combines multiple segments with a rare Unicode delimiter to cut API calls,
 /// falling back to individual requests only if a response splits unevenly.
 class GoogleTranslator implements TranslatorService {
