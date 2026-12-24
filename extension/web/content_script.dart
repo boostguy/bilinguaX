@@ -646,6 +646,11 @@ Future<void> main() async {
       );
       return list != null && list.isNotEmpty ? list.first : null;
     },
+    translateBatch: (texts) => _requestBatchTranslation(
+      texts,
+      _config.provider,
+      _config.targetLanguage,
+    ),
   );
 
   _watcher = MutationWatcher(
@@ -719,7 +724,9 @@ Future<void> main() async {
         final rawSize = map['subtitleFontSize'];
         final size = rawSize is num ? rawSize.toInt().clamp(14, 36) : 24;
         _config = _config.copyWith(subtitleFontSize: size);
-        final subs = web.document.querySelectorAll('.${DomFilter.translationClass}.bilinguax-subtitle');
+        final subs = web.document.querySelectorAll(
+          '.${DomFilter.translationClass}.bilinguax-subtitle:not(.${YouTubeCaptionHook.subtitleClass})',
+        );
         for (var i = 0; i < subs.length; i++) {
           final el = subs.item(i);
           if (el is web.HTMLElement) {

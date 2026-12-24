@@ -1,43 +1,60 @@
 import 'dart:async';
 import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
 import 'package:web/web.dart' as web;
 import '../core/dom_filter.dart';
 import '../core/logger.dart';
 import '../models/bilinguax_config.dart';
+import 'youtube_caption_cues.dart';
 
 typedef TranslateYouTubeCueCallback = Future<String?> Function(String text);
+typedef TranslateYouTubeBatchCallback = Future<List<String?>?> Function(List<String> texts);
 
 /// Dedicated live caption translator for YouTube.
 ///
 /// Tracks `.caption-window` / `.captions-text` inside
 /// `.ytp-caption-window-container` using a non-starving throttled observer
-/// independent from full-page scans, so fast dialogue, rolling auto-captions,
-/// and in-place text edits are never dropped while another request is in flight.
+/// independent from full-page scans. Mirrors X's 5-cue lookahead prefetching by
+/// reading YouTube's `/api/timedtext` resource (or `<video>.textTracks` fallback)
+/// and batching upcoming cues ahead of playback, while matching the translated
+/// caption font size to the original English text in yellow.
 class YouTubeCaptionHook {
   YouTubeCaptionHook({
     required this.getConfig,
     required this.isContextValid,
     required this.translateCue,
+    this.translateBatch,
   });
 
   final BilinguaXConfig Function() getConfig;
   final bool Function() isContextValid;
   final TranslateYouTubeCueCallback translateCue;
+  final TranslateYouTubeBatchCallback? translateBatch;
 
   static const String subtitleClass = 'bilinguax-yt-subtitle';
   static const String expandedWindowClass = 'bilinguax-yt-expanded';
   static const String _lastTextAttr = 'data-bilinguax-last-yt-sub';
   static const String _pendingAttr = 'data-bilinguax-yt-pending';
+  static const String _videoHookedAttr = 'data-bilinguax-yt-video-hooked';
   static const String _containerSelector = '.ytp-caption-window-container';
-  static const int _maxCacheEntries = 200;
+  static const String _yellowColor = '#fef08a';
+  static const int prefetchCount = 5;
+  static const int _prefetchRefillThreshold = 3;
+  static const int _maxCacheEntries = 300;
 
-  static final RegExp _whitespacePattern = RegExp(r'\s+');
   static final RegExp _multiNewlinePattern = RegExp(r'\n{2,}');
 
   web.MutationObserver? _observer;
   web.Element? _observedContainer;
   Timer? _throttleTimer;
+
   final Map<String, String> _cache = <String, String>{};
+  final Set<String> _inFlightKeys = <String>{};
+  List<YtCaptionCue> _cues = const <YtCaptionCue>[];
+  String _activeVideoId = '';
+  String _loadedTimedTextUrl = '';
+  String _loadingTimedTextUrl = '';
+  int _generation = 0;
 
   void _putCache(String key, String value) {
     if (_cache.length >= _maxCacheEntries) {
@@ -46,8 +63,34 @@ class YouTubeCaptionHook {
     _cache[key] = value;
   }
 
-  String _normalizeLine(String raw) {
-    return raw.replaceAll(_whitespacePattern, ' ').trim();
+  String _cacheKey(BilinguaXConfig config, String text) {
+    final norm = normalizeYouTubeCaptionKey(text);
+    return '${config.provider.id}::${config.targetLanguage.id}::$norm';
+  }
+
+  bool _isCueEligible(String text, BilinguaXConfig config) {
+    final clean = normalizeYouTubeCaptionText(text);
+    if (clean.isEmpty) return false;
+    final wordCount = DomFilter.countTranslatableUnits(clean);
+    if (wordCount == 0 || DomFilter.isAlreadyChinese(clean)) return false;
+    if (!config.allowShortSubtitles && wordCount < config.minWords) return false;
+    return true;
+  }
+
+  void _resetForVideo(String nextVideoId) {
+    _generation += 1;
+    _activeVideoId = nextVideoId;
+    _cues = const <YtCaptionCue>[];
+    _loadedTimedTextUrl = '';
+    _loadingTimedTextUrl = '';
+    _inFlightKeys.clear();
+  }
+
+  void _syncVideoId(web.Document document) {
+    final vid = extractYouTubeVideoId(document.location?.href ?? '');
+    if (vid != _activeVideoId) {
+      _resetForVideo(vid);
+    }
   }
 
   String _readCaptionText(web.Element captionsText) {
@@ -57,7 +100,7 @@ class YouTubeCaptionHook {
       for (var i = 0; i < visualLines.length; i++) {
         final line = visualLines.item(i);
         if (line is! web.Element) continue;
-        final text = _normalizeLine(line.textContent ?? '');
+        final text = normalizeYouTubeCaptionText(line.textContent ?? '');
         if (text.isNotEmpty) {
           parts.add(text);
         }
@@ -81,7 +124,7 @@ class YouTubeCaptionHook {
       for (var i = 0; i < segments.length; i++) {
         final seg = segments.item(i);
         if (seg is! web.Element) continue;
-        final text = _normalizeLine(seg.textContent ?? '');
+        final text = normalizeYouTubeCaptionText(seg.textContent ?? '');
         if (text.isNotEmpty) {
           parts.add(text);
         }
@@ -91,12 +134,29 @@ class YouTubeCaptionHook {
       }
     }
 
-    return _normalizeLine(captionsText.textContent ?? '');
+    return normalizeYouTubeCaptionText(captionsText.textContent ?? '');
   }
 
   web.HTMLElement? _findSubtitleNode(web.Element captionWindow) {
     final existing = captionWindow.querySelector('.$subtitleClass');
     return existing is web.HTMLElement ? existing : null;
+  }
+
+  void _applyMatchedCaptionStyle(web.Element captionWindow, web.HTMLElement node) {
+    final sample = captionWindow.querySelector('.ytp-caption-segment') ??
+        captionWindow.querySelector('.captions-text');
+    if (sample != null) {
+      final origSize = web.window.getComputedStyle(sample).fontSize.trim();
+      if (origSize.isNotEmpty) {
+        node.style.fontSize = origSize;
+      } else {
+        node.style.removeProperty('font-size');
+      }
+    } else {
+      node.style.removeProperty('font-size');
+    }
+    node.style.color = _yellowColor;
+    node.style.opacity = '1';
   }
 
   void _renderSubtitle(web.Element captionWindow, String translatedText) {
@@ -114,8 +174,7 @@ class YouTubeCaptionHook {
     node.setAttribute('lang', config.targetLanguage.htmlLang);
     node.setAttribute('data-bilinguax-provider', config.provider.id);
     node.setAttribute('data-bilinguax-target', config.targetLanguage.id);
-    node.style.opacity = '1';
-    node.style.fontSize = '${config.subtitleFontSize}px';
+    _applyMatchedCaptionStyle(captionWindow, node);
     node.textContent = translatedText;
   }
 
@@ -124,6 +183,301 @@ class YouTubeCaptionHook {
     captionWindow.removeAttribute(_lastTextAttr);
     captionWindow.removeAttribute(_pendingAttr);
     _findSubtitleNode(captionWindow)?.remove();
+  }
+
+  web.HTMLVideoElement? _findVideo(web.Document document) {
+    final mainVideo = document.querySelector('video.html5-main-video');
+    if (mainVideo is web.HTMLVideoElement) return mainVideo;
+    final anyVideo = document.querySelector('video');
+    return anyVideo is web.HTMLVideoElement ? anyVideo : null;
+  }
+
+  void _hookVideoEvents(web.Document document) {
+    final video = _findVideo(document);
+    if (video == null || video.getAttribute(_videoHookedAttr) == 'true') return;
+    video.setAttribute(_videoHookedAttr, 'true');
+
+    video.addEventListener(
+      'timeupdate',
+      ((web.Event _event) {
+        if (!isContextValid() || !getConfig().enabled) return;
+        _syncVideoId(document);
+        _ensureTimedTextLoaded(document);
+        _prefetchUpcomingCues(document, getConfig());
+      }).toJS,
+    );
+    video.addEventListener(
+      'seeked',
+      ((web.Event _event) {
+        if (!isContextValid() || !getConfig().enabled) return;
+        _syncVideoId(document);
+        _ensureTimedTextLoaded(document);
+        _prefetchUpcomingCues(document, getConfig());
+      }).toJS,
+    );
+  }
+
+  void _ensureTimedTextLoaded(web.Document document) {
+    final urls = <String>[];
+    try {
+      final entries = web.window.performance.getEntriesByType('resource').toDart;
+      for (final entry in entries) {
+        final name = entry.name;
+        if (name.contains('/api/timedtext')) {
+          urls.add(name);
+        }
+      }
+    } catch (_) {
+      return;
+    }
+
+    final bestUrl = pickLatestTimedTextUrl(urls, videoId: _activeVideoId);
+    if (bestUrl == null ||
+        bestUrl == _loadedTimedTextUrl ||
+        bestUrl == _loadingTimedTextUrl) {
+      return;
+    }
+
+    _loadingTimedTextUrl = bestUrl;
+    final gen = _generation;
+    final videoId = _activeVideoId;
+    unawaited(_fetchTimedText(document, bestUrl, videoId, gen));
+  }
+
+  Future<void> _fetchTimedText(
+    web.Document document,
+    String url,
+    String videoId,
+    int gen,
+  ) async {
+    try {
+      final response = await web.window.fetch(url.toJS).toDart;
+      if (!response.ok) return;
+      final body = (await response.text().toDart).toDart;
+      if (!isContextValid() || gen != _generation || videoId != _activeVideoId) return;
+
+      final parsed = parseYouTubeTimedText(body);
+      if (parsed.isEmpty) return;
+
+      _cues = parsed;
+      _loadedTimedTextUrl = url;
+      BilinguaXLogger.info(
+        'youtube',
+        'Loaded ${parsed.length} timedtext cue(s) for 5-cue prefetching',
+      );
+      if (getConfig().enabled) {
+        _prefetchUpcomingCues(document, getConfig());
+      }
+    } catch (err) {
+      BilinguaXLogger.warn('youtube', 'Timedtext prefetch load skipped: $err');
+    } finally {
+      if (_loadingTimedTextUrl == url) {
+        _loadingTimedTextUrl = '';
+      }
+    }
+  }
+
+  List<YtCaptionCue> _readTrackFallbackCues(web.Document document) {
+    final video = _findVideo(document);
+    if (video == null) return const <YtCaptionCue>[];
+    final out = <YtCaptionCue>[];
+    try {
+      final tracksAny = (video as JSObject).getProperty<JSAny?>('textTracks'.toJS);
+      if (tracksAny == null || !tracksAny.isA<JSObject>()) return out;
+      final tracks = tracksAny as JSObject;
+      final trackCountAny = tracks.getProperty<JSAny?>('length'.toJS);
+      final trackCount = (trackCountAny != null && trackCountAny.isA<JSNumber>())
+          ? (trackCountAny as JSNumber).toDartInt
+          : 0;
+      for (var t = 0; t < trackCount; t++) {
+        final trackAny = tracks.getProperty<JSAny?>(t.toJS);
+        if (trackAny == null || !trackAny.isA<JSObject>()) continue;
+        final cuesAny = (trackAny as JSObject).getProperty<JSAny?>('cues'.toJS);
+        if (cuesAny == null || !cuesAny.isA<JSObject>()) continue;
+        final cuesObj = cuesAny as JSObject;
+        final lenAny = cuesObj.getProperty<JSAny?>('length'.toJS);
+        final len = (lenAny != null && lenAny.isA<JSNumber>())
+            ? (lenAny as JSNumber).toDartInt
+            : 0;
+        if (len == 0) continue;
+        for (var i = 0; i < len; i++) {
+          final cAny = cuesObj.getProperty<JSAny?>(i.toJS);
+          if (cAny == null || !cAny.isA<JSObject>()) continue;
+          final c = cAny as JSObject;
+          final textAny = c.getProperty<JSAny?>('text'.toJS);
+          final startAny = c.getProperty<JSAny?>('startTime'.toJS);
+          final endAny = c.getProperty<JSAny?>('endTime'.toJS);
+          final text = (textAny != null && textAny.isA<JSString>())
+              ? normalizeYouTubeCaptionText((textAny as JSString).toDart)
+              : '';
+          if (text.isEmpty) continue;
+          final start = (startAny != null && startAny.isA<JSNumber>())
+              ? (startAny as JSNumber).toDartDouble
+              : 0.0;
+          final end = (endAny != null && endAny.isA<JSNumber>())
+              ? (endAny as JSNumber).toDartDouble
+              : start + 2.5;
+          out.add(YtCaptionCue(startTime: start, endTime: end, text: text));
+        }
+        if (out.isNotEmpty) break;
+      }
+    } catch (_) {
+      return const <YtCaptionCue>[];
+    }
+    return out;
+  }
+
+  int _findStartCueIndex(
+    List<YtCaptionCue> cues,
+    web.Document document, {
+    String? currentText,
+  }) {
+    if (cues.isEmpty) return -1;
+
+    final normCurrent =
+        currentText != null ? normalizeYouTubeCaptionKey(currentText) : '';
+    final video = _findVideo(document);
+    final currentTime = video?.currentTime ?? -1.0;
+
+    if (currentTime >= 0) {
+      for (var i = 0; i < cues.length; i++) {
+        if (cues[i].endTime >= currentTime) {
+          return i;
+        }
+      }
+    }
+
+    if (normCurrent.isNotEmpty) {
+      for (var i = 0; i < cues.length; i++) {
+        final normCue = normalizeYouTubeCaptionKey(cues[i].text);
+        if (normCue == normCurrent ||
+            (normCue.length >= 6 && normCurrent.contains(normCue)) ||
+            (normCurrent.length >= 6 && normCue.contains(normCurrent))) {
+          return i;
+        }
+      }
+    }
+
+    return -1;
+  }
+
+  /// Prefetches up to [prefetchCount] (5) upcoming cues in one batched request
+  /// and refills when remaining uncached cues in the lookahead window reach the
+  /// threshold, mirroring X video caption prefetching.
+  Set<String> _prefetchUpcomingCues(
+    web.Document document,
+    BilinguaXConfig config, {
+    String? currentText,
+  }) {
+    final activeCues = _cues.isNotEmpty ? _cues : _readTrackFallbackCues(document);
+    if (activeCues.isEmpty) return const <String>{};
+
+    final startIdx = _findStartCueIndex(
+      activeCues,
+      document,
+      currentText: currentText,
+    );
+    if (startIdx < 0) return const <String>{};
+
+    final windowEnd = (startIdx + prefetchCount).clamp(0, activeCues.length);
+    var missingInWindow = 0;
+    var firstCueUncached = false;
+
+    for (var i = startIdx; i < windowEnd; i++) {
+      final text = activeCues[i].text;
+      if (!_isCueEligible(text, config)) continue;
+      final key = _cacheKey(config, text);
+      final cached = _cache[key];
+      if (cached == null && !_inFlightKeys.contains(key)) {
+        missingInWindow += 1;
+        if (i == startIdx) firstCueUncached = true;
+      }
+    }
+
+    if (!firstCueUncached && missingInWindow < _prefetchRefillThreshold) {
+      return const <String>{};
+    }
+
+    final batchTexts = <String>[];
+    final batchKeys = <String>[];
+    final queuedKeys = <String>{};
+
+    for (var i = startIdx; i < windowEnd; i++) {
+      final text = activeCues[i].text;
+      if (!_isCueEligible(text, config)) continue;
+      final key = _cacheKey(config, text);
+      if (_cache.containsKey(key) || _inFlightKeys.contains(key)) continue;
+      if (queuedKeys.add(key)) {
+        batchKeys.add(key);
+        batchTexts.add(text);
+      }
+    }
+
+    if (batchTexts.isEmpty) return const <String>{};
+    final gen = _generation;
+    for (final k in batchKeys) {
+      _inFlightKeys.add(k);
+    }
+
+    BilinguaXLogger.info(
+      'youtube',
+      'Prefetching ${batchTexts.length} cue(s): "${BilinguaXLogger.snippet(batchTexts.first)}"',
+    );
+    unawaited(_executePrefetchBatch(document, batchKeys, batchTexts, gen));
+    return queuedKeys;
+  }
+
+  Future<void> _executePrefetchBatch(
+    web.Document document,
+    List<String> keys,
+    List<String> texts,
+    int gen,
+  ) async {
+    try {
+      List<String?>? results;
+      if (translateBatch != null) {
+        results = await translateBatch!(texts);
+      } else {
+        results = <String?>[];
+        for (final text in texts) {
+          results.add(await translateCue(text));
+        }
+      }
+
+      if (!isContextValid() || !getConfig().enabled || gen != _generation) return;
+      if (results == null) return;
+
+      for (var i = 0; i < keys.length && i < results.length; i++) {
+        final translated = results[i];
+        if (translated == null || translated.trim().isEmpty) continue;
+        _putCache(keys[i], translated.trim());
+      }
+      _applyCachedToActiveWindows(document, getConfig());
+    } finally {
+      for (final k in keys) {
+        _inFlightKeys.remove(k);
+      }
+    }
+  }
+
+  void _applyCachedToActiveWindows(web.Document document, BilinguaXConfig config) {
+    final container = document.querySelector(_containerSelector);
+    if (container == null) return;
+    final windows = container.querySelectorAll('.caption-window');
+    for (var i = 0; i < windows.length; i++) {
+      final win = windows.item(i);
+      if (win is! web.Element) continue;
+      final captionsText = win.querySelector('.captions-text');
+      if (captionsText == null) continue;
+      final origText = _readCaptionText(captionsText);
+      if (origText.isEmpty) continue;
+      final cached = _cache[_cacheKey(config, origText)];
+      if (cached != null && cached.isNotEmpty) {
+        win.setAttribute(_lastTextAttr, origText);
+        win.removeAttribute(_pendingAttr);
+        _renderSubtitle(win, cached);
+      }
+    }
   }
 
   bool _isOwnMutation(JSArray<web.MutationRecord> records) {
@@ -191,6 +545,9 @@ class YouTubeCaptionHook {
       stop();
       return;
     }
+    _syncVideoId(document);
+    _hookVideoEvents(document);
+    _ensureTimedTextLoaded(document);
     final container = document.querySelector(_containerSelector);
     if (container != null) {
       _attachContainerObserver(document, container);
@@ -205,6 +562,10 @@ class YouTubeCaptionHook {
     }
     final config = getConfig();
     if (!config.enabled) return;
+
+    _syncVideoId(document);
+    _hookVideoEvents(document);
+    _ensureTimedTextLoaded(document);
 
     final container = document.querySelector(_containerSelector);
     if (container == null) return;
@@ -227,8 +588,12 @@ class YouTubeCaptionHook {
       }
 
       final lastText = win.getAttribute(_lastTextAttr) ?? '';
-      final hasNode = _findSubtitleNode(win) != null;
-      if (origText == lastText && (hasNode || win.getAttribute(_pendingAttr) == origText)) {
+      final existingNode = _findSubtitleNode(win);
+      if (origText == lastText &&
+          (existingNode != null || win.getAttribute(_pendingAttr) == origText)) {
+        if (existingNode != null) {
+          _applyMatchedCaptionStyle(win, existingNode);
+        }
         continue;
       }
 
@@ -243,11 +608,22 @@ class YouTubeCaptionHook {
       }
 
       win.setAttribute(_lastTextAttr, origText);
-      final cacheKey = '${config.provider.id}::${config.targetLanguage.id}::$origText';
+      final cacheKey = _cacheKey(config, origText);
       final cached = _cache[cacheKey];
       if (cached != null && cached.isNotEmpty) {
         win.removeAttribute(_pendingAttr);
         _renderSubtitle(win, cached);
+        _prefetchUpcomingCues(document, config, currentText: origText);
+        continue;
+      }
+
+      final prefetchedKeys = _prefetchUpcomingCues(
+        document,
+        config,
+        currentText: origText,
+      );
+      if (prefetchedKeys.contains(cacheKey) || _inFlightKeys.contains(cacheKey)) {
+        win.setAttribute(_pendingAttr, origText);
         continue;
       }
 
@@ -256,7 +632,7 @@ class YouTubeCaptionHook {
         'youtube',
         'Subtitle (${wordCount}w): "${BilinguaXLogger.snippet(origText)}"',
       );
-      unawaited(_translateAndRender(win, origText, cacheKey));
+      unawaited(_translateAndRender(win, origText, cacheKey, _generation));
     }
   }
 
@@ -264,10 +640,12 @@ class YouTubeCaptionHook {
     web.Element win,
     String origText,
     String cacheKey,
+    int gen,
   ) async {
+    _inFlightKeys.add(cacheKey);
     try {
       final translated = await translateCue(origText);
-      if (!isContextValid() || !getConfig().enabled) return;
+      if (!isContextValid() || !getConfig().enabled || gen != _generation) return;
 
       if (translated != null && translated.trim().isNotEmpty) {
         final cleanZh = translated.trim();
@@ -278,6 +656,7 @@ class YouTubeCaptionHook {
         }
       }
     } finally {
+      _inFlightKeys.remove(cacheKey);
       if (win.getAttribute(_pendingAttr) == origText) {
         win.removeAttribute(_pendingAttr);
       }
@@ -285,6 +664,8 @@ class YouTubeCaptionHook {
   }
 
   int clearOverlays(web.Document document) {
+    _generation += 1;
+    _inFlightKeys.clear();
     final nodes = document.querySelectorAll('.$subtitleClass');
     final cleared = nodes.length;
     for (var i = nodes.length - 1; i >= 0; i--) {
