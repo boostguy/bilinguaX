@@ -1,65 +1,139 @@
 <p align="center">
-  <img src="web/icons/icon128.png" width="72" height="72" alt="BilinguaX icon" />
+  <img src="web/icons/icon128.png" width="96" height="96" alt="BilinguaX icon" />
 </p>
 
 <h1 align="center">BilinguaX</h1>
 
 <p align="center">
-  A calm, bilingual Chrome Extension (MV3) written entirely in <strong>Dart 3</strong>.<br/>
-  Supports <strong>Simplified Chinese</strong>, <strong>Traditional Chinese</strong>, <strong>Japanese</strong>, <strong>Korean</strong>, and <strong>Spanish</strong> — auto-detecting your OS/browser language on first run.<br/>
-  Built for X posts, X Trending, X video captions, YouTube live subtitles, and long-form web articles.
+  <strong>Read the entire internet. In two languages at once.</strong><br/>
+  No more choosing between understanding the story and losing the author’s voice.
+</p>
+
+<p align="center">
+  <sub>
+    <strong>简体中文</strong> · <strong>繁體中文</strong> · <strong>日本語</strong> · <strong>한국어</strong> · <strong>Español</strong><br/>
+    Pure Dart 3 · Chrome MV3 · Dual Engines (Google &amp; Bing) · Zero Telemetry · v1.2
+  </sub>
 </p>
 
 ---
 
-## Demo
+## The Language Barrier Is Broken — Stop Letting It Shrink Your World
 
-### X Feed & Video Subtitles
-Appends your target language directly beneath posts without replacing the original text, skips navigation and action buttons, and overlays bilingual captions on X videos.
+Every day, the sharpest threads on **X**, the best deep-dives on **YouTube**, and the most important journalism on the web are published in a language you almost—but not quite—read at full speed.
+
+Traditional translators force a bad trade-off: **replace the whole page**, break the layout, scramble buttons into gibberish, and erase the original nuance forever.
+
+**BilinguaX flips the model.** It adds a calm, razor-sharp translation **directly beneath** the original text—so your eyes read at native speed while keeping every quote, idiom, punchline, and technical term intact. It adapts automatically to your OS language on first run, stays invisible on UI chrome, and keeps every byte of your history on your own device.
+
+> **One extension. Every feed. Zero noise. Built to make the global web feel local.**
+
+---
+
+## See It in Action
+
+### X Feed & Video Captions
+Follow breaking threads from Tokyo, Seoul, Madrid, Taipei, or San Francisco in real time. BilinguaX appends your language cleanly below every post and overlays bilingual captions right inside X videos—without touching a single button or nav link.
 
 ![BilinguaX translating an X feed and video subtitle](docs/demo-x-feed.png)
 
-### YouTube Live Subtitles
-Renders clean bilingual captions beneath live YouTube subtitles in yellow (<code>#fef08a</code>), automatically matching the original English caption font size with 5-cue lookahead prefetching and unclipped caption window height.
+### YouTube Live Subtitles That Keep Up
+No jarring font jumps. No clipped boxes. No lagging two sentences behind the speaker. BilinguaX **prefetches the next 5 cues**, dynamically **matches the original English caption font size** in crisp high-contrast yellow (`#FEF08A`), and unclips YouTube’s caption window automatically.
 
 ![BilinguaX displaying bilingual YouTube live subtitles](docs/demo-youtube.png)
 
-### Web Articles
-Targets main article containers (`<main>`, `<article>`, `[role="main"]`) while ignoring headers, navigation bars, sidebars, and short UI labels.
+### Long-Form Articles, Zero Clutter
+Reads only the story (`<main>`, `<article>`, `[role="main"]`)—leaving headers, sidebars, menus, code blocks, and short UI labels untouched.
 
 ![BilinguaX translating a web article](docs/demo-article.png)
 
-### X Trending & Extension Popup
+### X Trending & Total Control
 
-| X Trending (`/i/trending/`) | Popup & Daily Usage Stats |
+| X Trending (`/i/trending/`) | Popup & Today’s Stats |
 | :---: | :---: |
 | ![BilinguaX translating an X Trending headline and description](docs/demo-x-trending.png) | ![BilinguaX extension popup with Today's stats expanded](docs/demo-popup.png) |
 
 ---
 
-## Features
+## Why Global Readers Switch to BilinguaX
 
-- **Bilingual append mode** — Never overwrites or removes original text. Appends your target language right below each source block with language-aware font stacks so you can skim naturally and toggle **Show Origin** anytime.
-- **5 target languages + OS auto-detection** — Supports **Simplified Chinese** (`zh-CN` / `zh-Hans`), **Traditional Chinese** (`zh-TW` / `zh-Hant`), **Japanese** (`ja`), **Korean** (`ko`), and **Spanish** (`es`). On first run, BilinguaX automatically selects the target language matching your OS/browser locale (falling back to Simplified Chinese), and you can switch anytime between **Google Translate** or **Bing Translator** (token-free Edge `translatetext` endpoint) in the popup. Switching updates the active tab immediately.
-- **X (Twitter) support**
-  - Posts, replies, and multi-paragraph threads (preserving paragraph interleaving)
-  - Inline **Show more** button proxy — clicking **Show more** expands the original post and automatically re-translates the full text
-  - Community Notes (`birdwatchPivot`), skipping citation-only link paragraphs
-  - **X Trending** pages (`/i/trending/*`): translates both the headline (`h1.text-title4`) and summary description (`p.text-body.text-primary`) without touching sidebar chrome
-  - Skips the **Notifications** overview page (`/notifications` only; keeps translating subpaths like `/notifications/device_follow`)
-  - Video caption overlay with **5-cue lookahead prefetching** for smoother playback on slower connections
-- **YouTube support** — Live subtitle bilingual overlay with **5-cue lookahead prefetching** (`/api/timedtext` with `<video>.textTracks` fallback), dynamic font-size matching to the original English caption text in yellow (`#fef08a`), automatic unclipping of caption windows, and video description/comment translation.
-- **General web articles** — Scans only `<main>`, `<article>`, and `[role="main"]` containers, excludes UI chrome (`nav`, `header`, `footer`, `aside`, `button`, `code`, `pre`, etc.), and skips short labels below a configurable minimum word count (`1`–`15` words, default `5`).
-- **Domain rules (`Blacklist > Whitelist > Manual`)**
-  - **Blacklist**: never translate (plus `mail.proton.me` and `mail.google.com` excluded in `manifest.json`, and `x.com/notifications` excluded in the content script)
-  - **Whitelist**: auto-translate on load (e.g., `x.com`, `youtube.com`)
-  - **Other sites**: manual mode until you click **Translate** in the popup
-- **Two-bucket LRU translation cache**
-  - Normalized cache keys (lowercased, collapsed whitespace, trimmed light punctuation while preserving `?`)
-  - Persistent short-phrase bucket (`≤ 6` words and `≤ 48` chars, up to `1,000` entries) stored in `chrome.storage.local`
-  - In-memory long-text bucket (up to `500` entries) for articles and longer posts
-- **Daily stats counter** — Collapsible **Today's stats** panel in the popup showing API calls, cache hits, hit rate, short vs. long hit breakdown, characters sent, Google vs. Bing split, stored cache size, error count, automatic midnight rollover, and one-click **Reset today**.
-- **Privacy-minded builds** — Compiled with `--no-source-maps` and stripped of `*.deps`, `*.map`, and `*.info.json` files so no local machine paths end up in unpacked builds, `.zip`, or `.crx` packages.
+| | Full-Page Translators | **BilinguaX** |
+| :--- | :--- | :--- |
+| **Original text** | Overwritten & lost | Always preserved right above the translation |
+| **Buttons, nav & UI chrome** | Frequently broken | Intelligently skipped |
+| **Live video captions** | Missing or lagging | **5-cue lookahead prefetch** + font-size match |
+| **Language setup** | Manual every time | **Auto-detects your OS/browser language on first run** |
+| **Translation engines** | Locked to one | Instant switch: **Google Translate** or **Bing Translator** |
+| **Repeat API calls** | Redundant & slow | **Two-bucket LRU cache** (persistent + in-memory) |
+| **Privacy & tracking** | Accounts & analytics | **Zero servers, zero accounts, zero telemetry** |
+
+---
+
+## Built for How You Actually Browse
+
+- **5 global languages — zero setup**  
+  **Simplified Chinese** (`zh-CN`), **Traditional Chinese** (`zh-TW`), **Japanese** (`ja`), **Korean** (`ko`), and **Spanish** (`es`) with language-aware font stacks for crisp native typography. On first launch, BilinguaX detects your OS/browser locale automatically and locks in your choice without overwriting manual changes later.
+
+- **Dual engines, instant hot-swap**  
+  Flip between **Google Translate** and **Bing Translator** (token-free Edge `translatetext` endpoint) directly in the popup. Your active tab updates immediately—no reload required.
+
+- **Surgical X (Twitter) intelligence**  
+  - Posts, replies, quote tweets, and multi-paragraph threads (paragraph-by-paragraph interleaving)  
+  - **Show more** proxy: expands the original post and automatically re-translates the full text  
+  - Community Notes (`birdwatchPivot`) with citation-only link paragraphs skipped  
+  - **X Trending** (`/i/trending/*`): translates headlines (`h1.text-title4`) and summaries (`p.text-body.text-primary`) without touching sidebar chrome  
+  - Skips the **Notifications** overview (`/notifications`) while keeping post-rich subpaths like `/notifications/device_follow` translated  
+  - Video caption overlay with **5-cue lookahead prefetching**
+
+- **Next-level YouTube live captions**  
+  5-cue lookahead prefetching via `/api/timedtext` (with `<video>.textTracks` fallback), automatic font-size matching to the original captions in `#FEF08A`, unclipped caption windows, and video description/comment translation.
+
+- **Domain rules you control (`Blacklist > Whitelist > Manual`)**  
+  Auto-translate your daily hubs (e.g., `x.com`, `youtube.com`), keep sensitive domains permanently off-limits (`mail.google.com`, `mail.proton.me` excluded by default), and trigger translation on demand everywhere else.
+
+- **Fast caching & honest daily stats**  
+  A normalized two-bucket LRU cache keeps up to **1,000 short phrases** in `chrome.storage.local` and **500 long blocks** in memory. Open **Today’s stats** to inspect live API calls, hit rate, short vs. long hits, characters sent, engine split, stored cache size, and error count—rolling over automatically at midnight.
+
+- **Clean, private builds**  
+  Written in sound null-safe **Dart 3** with zero hand-authored `.js` or `.ts` files, compiled with `-O2 --no-source-maps`, and stripped of `.deps`, `.map`, and `.info.json` metadata before shipping.
+
+---
+
+## Where We’re Going Next
+
+1. **Today — Global Core (`v1.2`)**  
+   5 flagship languages, OS auto-detection, dual engines, X + YouTube prefetching, web articles, and clean CI releases.
+2. **Next — More Languages, Everywhere**  
+   Expanding into French, German, Portuguese, Arabic, Hindi, and Southeast Asian scripts—plus broader live-caption support across podcasts and global video platforms.
+3. **Horizon — The Universal Reading Layer**  
+   Making bilingual reading feel as native and effortless as dark mode—turning curiosity into understanding for millions of readers worldwide.
+
+---
+
+## Quickstart (Build & Load in 60 Seconds)
+
+### Prerequisites
+- [Dart SDK](https://dart.dev/get-dart) `3.4+`
+- `make` (`zip` for `.zip` packaging, or Google Chrome for signed `.crx` packing)
+
+### Build Commands
+```bash
+make        # Compile Dart 3 -> dist/ and bump manifest build number
+make zip    # Build + create build/bilinguaX.zip (Chrome Web Store ready)
+make crx    # Build + pack signed build/bilinguaX.crx (key saved in keys/extension.pem)
+make clean  # Remove dist/ and build/ (keeps your signing key)
+make help   # List available targets
+```
+
+### Load Unpacked in Chrome
+1. Open `chrome://extensions`
+2. Enable **Developer mode** (top right)
+3. Click **Load unpacked** and select `dist/`
+
+After rebuilding later, click the reload icon on the BilinguaX card in `chrome://extensions`.
+
+### Automated GitHub Releases
+Push a version tag (e.g. `git tag v1.2.25 && git push origin v1.2.25`) or run the **Release** workflow manually in GitHub **Actions**. CI runs `dart analyze`, builds without source maps or `.deps` files, verifies zero debug metadata leaked into the archive, and publishes `bilinguaX-vX.Y.Z.zip` straight to GitHub Releases.
 
 ---
 
@@ -95,46 +169,12 @@ Targets main article containers (`<main>`, `<article>`, `[role="main"]`) while i
     ├── content_script.dart              # Page scanner, Show more proxy, bilingual injector
     ├── content_styles.css               # Bilingual block, language font stacks & subtitle styling
     ├── popup.html / popup.css / popup.dart
-    └── icons/                           # Extension icons (SVG + 16/48/128 PNG)
+    └── icons/                           # Global dual-card vector mark (SVG + 16/48/128 PNG)
 ```
 
 ---
 
-## Build & Load in Chrome
-
-### Prerequisites
-
-- [Dart SDK](https://dart.dev/get-dart) `3.4+`
-- `make` (and `zip` for `.zip` packaging, or Google Chrome for `.crx` packing)
-
-### Build Commands
-
-```bash
-make        # Compile Dart 3 -> dist/ and bump manifest patch version
-make zip    # Build + create build/bilinguaX.zip (for Chrome Web Store)
-make crx    # Build + pack signed build/bilinguaX.crx (key saved in keys/extension.pem)
-make clean  # Remove dist/ and build/ (keeps your signing key)
-make help   # List available targets
-```
-
-### Load Unpacked in Chrome
-
-1. Open `chrome://extensions`
-2. Enable **Developer mode** (top right)
-3. Click **Load unpacked** and select `dist/`
-
-After rebuilding later, click the reload icon on the BilinguaX card in `chrome://extensions`.
-
-### Automated GitHub Releases
-
-Push a version tag (e.g. `git tag v1.1.24 && git push origin v1.1.24`) or trigger the **Release** workflow manually in the GitHub **Actions** tab. The workflow runs `dart analyze`, compiles the MV3 bundles without source maps or `.deps` files, asserts no debug metadata leaked into the archive, and publishes `bilinguaX-vX.Y.Z.zip` to the matching GitHub Release.
-
-> **Why does Dart compile to JS?**  
-> Chrome Manifest V3 runs JavaScript in service workers and content scripts. BilinguaX is authored entirely in sound null-safe **Dart 3** with zero hand-authored `.js` or `.ts` files, and compiled to optimized bundles (`dist/*.dart.js`) with `dart compile js -O2 --no-source-maps`.
-
----
-
-## Permissions & Privacy
+## Permissions & Zero-Telemetry Promise
 
 | Permission | Why it is needed |
 | --- | --- |
@@ -143,7 +183,7 @@ Push a version tag (e.g. `git tag v1.1.24 && git push origin v1.1.24`) or trigge
 | `https://translate.googleapis.com/*` | Calls Google Translate when selected |
 | `https://edge.microsoft.com/*` | Calls Bing Translator's token-free `translatetext` endpoint when selected (`api-edge.cognitive.microsofttranslator.com/*` remains in `manifest.json` for legacy compatibility) |
 
-No telemetry or analytics servers are used. All cache entries and daily stats remain inside Chrome storage on your device.
+No analytics servers. No tracking pixels. No accounts. Everything stays in your browser.
 
 ---
 
@@ -153,7 +193,7 @@ No telemetry or analytics servers are used. All cache entries and daily stats re
 dart analyze
 ```
 
-To keep your extension ID consistent when packing `.crx` files, keep `keys/extension.pem` backed up securely and never commit it to Git (it is ignored by `.gitignore`).
+Keep `keys/extension.pem` backed up securely (it is ignored by `.gitignore`) to preserve your extension ID across `.crx` releases.
 
 ---
 
