@@ -73,8 +73,16 @@ void _startWatchers() {
   }
 }
 
+bool _isExcludedPage() {
+  return DomFilter.isExcludedPage(
+    web.window.location.hostname,
+    web.window.location.pathname,
+  );
+}
+
 bool _shouldAutoTranslate() {
   if (_sitePolicy == DomainPolicy.blacklisted) return false;
+  if (_isExcludedPage()) return false;
   if (_sitePolicy == DomainPolicy.whitelisted) return _config.enabled;
   return _manualActive && _config.enabled;
 }
@@ -542,6 +550,10 @@ Future<_ScanResult> _runScan({required String trigger}) async {
   try {
     final hostname = web.window.location.hostname;
     final site = DomFilter.detectSite(hostname);
+    if (_isExcludedPage()) {
+      BilinguaXLogger.info('content', 'Page excluded (x.com/notifications); skipping scan.');
+      return _ScanResult(count: _countInjectedNodes());
+    }
     if (site == TargetSite.x) {
       _captionHook.scanVideos(web.document);
     } else if (site == TargetSite.youtube) {
@@ -795,7 +807,6 @@ Future<void> main() async {
     'content',
     'Loaded config: host=$hostname policy=${_sitePolicy.id} provider=${_config.provider.id} '
         'target=${_config.targetLanguage.id} minWords=${_config.minWords} '
-        'subtitleFontSize=${_config.subtitleFontSize}px '
         'whitelist=${_config.whitelistDomains.length} blacklist=${_config.blacklistDomains.length} '
         'logging=${_config.enableLogging}',
   );
@@ -812,7 +823,8 @@ Future<void> main() async {
       final action = map['action'];
 
       if (action == 'getStatus') {
-        final count = _countInjectedNodes();
+        final excluded = _isExcludedPage();
+        final count = excluded ? 0 : _countInjectedNodes();
         _isTranslated = count > 0;
         sendResponse.callAsFunction(
           null,
@@ -820,6 +832,7 @@ Future<void> main() async {
             'ok': true,
             'translated': _isTranslated,
             'count': count,
+            'excluded': excluded,
             'policy': _sitePolicy.id,
             'hostname': web.window.location.hostname,
           }.jsify(),
@@ -833,30 +846,6 @@ Future<void> main() async {
         BilinguaXLogger.enabled = enabled;
         BilinguaXLogger.info('content', 'Diagnostic logging updated: $enabled');
         sendResponse.callAsFunction(null, {'ok': true}.jsify());
-        return false.toJS;
-      }
-
-      if (action == 'setSubtitleSize') {
-        final rawSize = map['subtitleFontSize'];
-        final size = rawSize is num ? rawSize.toInt().clamp(14, 36) : 24;
-        _config = _config.copyWith(subtitleFontSize: size);
-        final subs = web.document.querySelectorAll(
-          '.${DomFilter.translationClass}.bilinguax-subtitle:not(.${YouTubeCaptionHook.subtitleClass})',
-        );
-        for (var i = 0; i < subs.length; i++) {
-          final el = subs.item(i);
-          if (el is web.HTMLElement) {
-            el.style.fontSize = '${size}px';
-          }
-        }
-        BilinguaXLogger.info(
-          'content',
-          'Updated subtitle font size to ${size}px across ${subs.length} node(s).',
-        );
-        sendResponse.callAsFunction(
-          null,
-          {'ok': true, 'subtitleFontSize': size}.jsify(),
-        );
         return false.toJS;
       }
 
@@ -898,6 +887,34 @@ Future<void> main() async {
               'translated': false,
               'count': 0,
               'error': 'Domain is blacklisted',
+            }.jsify(),
+          );
+          return false.toJS;
+        }
+
+        if (_isExcludedPage()) {
+          if (action == 'translate') {
+            BilinguaXLogger.info('content', 'Page excluded (x.com/notifications); translation skipped.');
+            sendResponse.callAsFunction(
+              null,
+              {
+                'ok': false,
+                'blocked': true,
+                'policy': _sitePolicy.id,
+                'translated': false,
+                'count': 0,
+                'error': 'Translation disabled on X notifications.',
+              }.jsify(),
+            );
+            return false.toJS;
+          }
+          sendResponse.callAsFunction(
+            null,
+            {
+              'ok': true,
+              'policy': _sitePolicy.id,
+              'translated': false,
+              'count': 0,
             }.jsify(),
           );
           return false.toJS;
@@ -1011,7 +1028,14 @@ Future<void> main() async {
   // Only whitelisted domains start translating automatically on page load.
   if (_sitePolicy == DomainPolicy.whitelisted && _config.enabled) {
     _startWatchers();
-    await _scanPage(trigger: 'initial:whitelist');
+    if (_isExcludedPage()) {
+      BilinguaXLogger.info(
+        'content',
+        'Page excluded (x.com/notifications); watching for SPA navigation only.',
+      );
+    } else {
+      await _scanPage(trigger: 'initial:whitelist');
+    }
   } else if (_sitePolicy == DomainPolicy.blacklisted) {
     BilinguaXLogger.info('content', 'Domain "$hostname" is blacklisted; skipping all translation.');
   } else {

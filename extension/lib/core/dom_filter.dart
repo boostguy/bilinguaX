@@ -120,6 +120,15 @@ class DomFilter {
     return path == '/i/trending' || path.startsWith('/i/trending/');
   }
 
+  static bool isXNotificationsPath(String pathname) {
+    final path = pathname.toLowerCase();
+    return path == '/notifications' || path == '/notifications/';
+  }
+
+  static bool isExcludedPage(String hostname, String pathname) {
+    return detectSite(hostname) == TargetSite.x && isXNotificationsPath(pathname);
+  }
+
   static String _cleanForCounting(String rawText) {
     return rawText
         .replaceAll(_urlPattern, ' ')
@@ -254,6 +263,10 @@ class DomFilter {
     final results = <web.Element>[];
 
     if (site == TargetSite.x) {
+      if (isXNotificationsPath(document.location?.pathname ?? '')) {
+        BilinguaXLogger.info('collect', 'X notifications page excluded; returning 0 candidates.');
+        return results;
+      }
       for (final selector in _xPostSelectors) {
         _collect(document, selector, results);
       }

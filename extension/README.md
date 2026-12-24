@@ -1,6 +1,6 @@
 # BilinguaX (Dart 3 Chrome Extension MV3)
 
-Pure **Dart 3** Chrome extension for bilingual English-to-Chinese (`zh-TW` / `zh-CN`) reading on X, YouTube, and web articles.
+Pure **Dart 3** Chrome extension for bilingual English-to-Chinese (`zh-CN` default / `zh-TW`) reading on X, YouTube, and web articles.
 
 See the [root README](../README.md) for demo screenshots, full feature breakdown, and privacy details.
 

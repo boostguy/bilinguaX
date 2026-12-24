@@ -54,8 +54,6 @@ Future<void> main() async {
   final targetLangSelect = web.document.getElementById('targetLangSelect') as web.HTMLSelectElement;
   final minWordsInput = web.document.getElementById('minWordsInput') as web.HTMLInputElement;
   final minWordsValue = web.document.getElementById('minWordsValue') as web.HTMLElement;
-  final subtitleSizeInput = web.document.getElementById('subtitleSizeInput') as web.HTMLInputElement;
-  final subtitleSizeValue = web.document.getElementById('subtitleSizeValue') as web.HTMLElement;
   final skipUiCheck = web.document.getElementById('skipUiCheck') as web.HTMLInputElement;
   final loggingCheck = web.document.getElementById('loggingCheck') as web.HTMLInputElement;
   final whitelistInput = web.document.getElementById('whitelistInput') as web.HTMLTextAreaElement;
@@ -144,7 +142,6 @@ Future<void> main() async {
       minWords: int.tryParse(minWordsInput.value) ?? 5,
       skipUiComponents: skipUiCheck.checked,
       enableLogging: loggingCheck.checked,
-      subtitleFontSize: int.tryParse(subtitleSizeInput.value) ?? 24,
       whitelistDomains: BilinguaXConfig.parseDomainList(whitelistInput.value),
       blacklistDomains: BilinguaXConfig.parseDomainList(blacklistInput.value),
     );
@@ -207,8 +204,6 @@ Future<void> main() async {
     targetLangSelect.value = config.targetLanguage.id;
     minWordsInput.value = config.minWords.toString();
     minWordsValue.textContent = '${config.minWords} words';
-    subtitleSizeInput.value = config.subtitleFontSize.toString();
-    subtitleSizeValue.textContent = '${config.subtitleFontSize}px';
     skipUiCheck.checked = config.skipUiComponents;
     loggingCheck.checked = config.enableLogging;
     whitelistInput.value = config.whitelistDomains.join('\n');
@@ -247,9 +242,12 @@ Future<void> main() async {
             syncPolicyUi();
           }
           final alreadyTranslated = statusMap['translated'] == true;
+          final excluded = statusMap['excluded'] == true;
           final count = statusMap['count'] is int ? statusMap['count'] as int : 0;
           setButtonState(alreadyTranslated);
-          if (alreadyTranslated) {
+          if (excluded) {
+            statusText.textContent = 'Translation disabled on X notifications.';
+          } else if (alreadyTranslated) {
             statusText.textContent = '$count blocks translated on this tab.';
           } else if (currentPolicy() == DomainPolicy.manual) {
             statusText.textContent = 'Click Translate when you want to translate this site.';
@@ -402,37 +400,6 @@ Future<void> main() async {
     }).toJS,
   );
 
-  subtitleSizeInput.addEventListener(
-    'input',
-    ((web.Event _event) {
-      subtitleSizeValue.textContent = '${subtitleSizeInput.value}px';
-    }).toJS,
-  );
-
-  Future<void> syncSubtitleSize() async {
-    final size = int.tryParse(subtitleSizeInput.value) ?? 24;
-    config = readFormConfig().copyWith(subtitleFontSize: size);
-    await _storageSet(config.toMap().jsify()).toDart;
-    if (activeTabId != null) {
-      try {
-        await _tabsSendMessage(
-          activeTabId,
-          {'action': 'setSubtitleSize', 'subtitleFontSize': size}.jsify(),
-        ).toDart;
-      } catch (_) {
-        // Ignore restricted browser tabs.
-      }
-    }
-    BilinguaXLogger.info('popup', 'Subtitle font size updated to ${size}px');
-  }
-
-  subtitleSizeInput.addEventListener(
-    'change',
-    ((web.Event _event) {
-      unawaited(syncSubtitleSize());
-    }).toJS,
-  );
-
   Future<void> syncLoggingFlag() async {
     final enabled = loggingCheck.checked;
     BilinguaXLogger.enabled = enabled;
@@ -551,7 +518,10 @@ Future<void> main() async {
         unawaited(refreshDailyStats());
       } else if (map is Map && map['blocked'] == true) {
         setButtonState(false);
-        statusText.textContent = 'Domain is blacklisted; translation disabled.';
+        final err = map['error']?.toString();
+        statusText.textContent = (err != null && err.isNotEmpty)
+            ? err
+            : 'Domain is blacklisted; translation disabled.';
       } else {
         setButtonState(false);
         final err = map is Map ? map['error'] : 'Unknown response';
