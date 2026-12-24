@@ -52,3 +52,75 @@ List<List<String>> chunkTextsForBatch(
   }
   return chunks;
 }
+
+final RegExp _hangulScriptPattern = RegExp(r'[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]');
+final RegExp _kanaScriptPattern = RegExp(r'[\u3040-\u309f\u30a0-\u30ff]');
+final RegExp _hanScriptPattern = RegExp(r'[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]');
+final RegExp _arabicScriptPattern = RegExp(r'[\u0600-\u06ff]');
+final RegExp _devanagariScriptPattern = RegExp(r'[\u0900-\u097f]');
+final RegExp _thaiScriptPattern = RegExp(r'[\u0e00-\u0e7f]');
+final RegExp _collapseWsPattern = RegExp(r'\s+');
+
+/// Groups texts by dominant script so multi-language batches (e.g. Korean +
+/// Chinese + English posts on an X timeline) are never joined into a single
+/// `sl=auto` translation request.
+String classifyScriptBucket(String text) {
+  final compact = text.replaceAll(_collapseWsPattern, '');
+  if (compact.isEmpty) return 'auto';
+  final len = compact.length;
+  final hangul = _hangulScriptPattern.allMatches(compact).length;
+  final kana = _kanaScriptPattern.allMatches(compact).length;
+  final thai = _thaiScriptPattern.allMatches(compact).length;
+  final han = _hanScriptPattern.allMatches(compact).length;
+  final arabic = _arabicScriptPattern.allMatches(compact).length;
+  final devanagari = _devanagariScriptPattern.allMatches(compact).length;
+
+  if (kana >= 2 && kana >= hangul) return 'ja';
+  if (hangul >= 2 && (hangul / len >= 0.2 || hangul >= han)) return 'ko';
+  if (thai >= 2 && thai / len >= 0.2) return 'th';
+  if (han >= 2 && han / len >= 0.2) return 'zh';
+  if (arabic >= 2 && arabic / len >= 0.2) return 'ar';
+  if (devanagari >= 2 && devanagari / len >= 0.2) return 'hi';
+  return 'auto';
+}
+
+/// Returns an explicit Google Translate `sl` code only for unambiguous
+/// script-to-language pairs (`ko`, `ja`, `th`), otherwise `auto`.
+String detectGoogleSourceLang(String text) {
+  final bucket = classifyScriptBucket(text);
+  if (bucket == 'ko' || bucket == 'ja' || bucket == 'th') {
+    return bucket;
+  }
+  return 'auto';
+}
+
+/// Returns true when [translated] echoes [source] unchanged even though
+/// [source] is clearly written in a script different from [target].
+bool isUntranslatedEcho(
+  String source,
+  String translated,
+  TargetLanguage target,
+) {
+  final srcNorm = source.replaceAll(_collapseWsPattern, ' ').trim();
+  final dstNorm = translated.replaceAll(_collapseWsPattern, ' ').trim();
+  if (srcNorm.isEmpty || srcNorm != dstNorm) return false;
+
+  final bucket = classifyScriptBucket(srcNorm);
+  switch (bucket) {
+    case 'ko':
+      return target != TargetLanguage.ko;
+    case 'ja':
+      return target != TargetLanguage.ja;
+    case 'th':
+      return true;
+    case 'zh':
+      return target != TargetLanguage.zhCN && target != TargetLanguage.zhTW;
+    case 'ar':
+      return target != TargetLanguage.ar;
+    case 'hi':
+      return target != TargetLanguage.hi;
+    default:
+      return false;
+  }
+}
+

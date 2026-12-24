@@ -82,11 +82,23 @@ class DomFilter {
     '#search .wDYxhc li',
     '#rso .IsZvec',
     '#search [data-sncf]',
+    '[data-container-id="main-col"] .n6owBd',
+    '[data-container-id="main-col"][data-sfc-root="c"] li',
+    '[data-container-id="main-col"][data-sfc-root="c"] p',
+    '[data-container-id="main-col"][data-sfc-root="c"] [role="heading"]',
   ];
 
   static const String _googleSearchExcludedAncestor =
       '#botstuff, #footcnt, #top_nav, #hdtb, #appbar, g-menu, g-popup, '
-      'g-snackbar, g-dialog, [role="dialog"], [role="menu"]';
+      'g-snackbar, g-dialog, [role="dialog"], [role="menu"], '
+      '[data-xid="aim-bottom-corroboration-container"], [data-sn-container], '
+      '.SZ6t8c, .NyIrK, [data-crb-el]';
+
+  static const String _googleAiNoiseSelector =
+      'button, .WBgIic, .DHPVt, [data-suuid], [data-ignore-copy="true"], '
+      'span.iMqumd, [data-rfsp][data-skip-highlighting], '
+      '[data-skip-highlighting="true"], [style*="display:none"], '
+      '[style*="display: none"]';
 
   static final RegExp _googleHostPattern = RegExp(
     r'(?:^|\.)google\.(?:com|[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2})$',
@@ -234,7 +246,8 @@ class DomFilter {
 
   /// Reads element text while omitting `<script>`, `<style>`, `<noscript>`,
   /// `<template>`, `<svg>`, hidden nodes, inline `<button>` labels (e.g. X "Show more"),
-  /// and Grok citation pill links (`a[role="button"]`, `a[data-base-ui-click-trigger]`)
+  /// Grok citation pill links (`a[role="button"]`, `a[data-base-ui-click-trigger]`),
+  /// and Google AI Overview / AI Mode highlight markers and citation pills
   /// so code and UI badges are never sent to translation APIs.
   static String readCleanText(web.Element element) {
     final stripNonContent = element.querySelector(_nonContentSelector) != null;
@@ -242,7 +255,9 @@ class DomFilter {
     final stripGrokNoise = isXGrokContentNode(element) &&
         element.querySelector('button, a[role="button"], a[data-base-ui-click-trigger], [hidden]') !=
             null;
-    if (!stripNonContent && !stripButtons && !stripGrokNoise) {
+    final stripGoogleAiNoise =
+        isGoogleAiContentNode(element) && element.querySelector(_googleAiNoiseSelector) != null;
+    if (!stripNonContent && !stripButtons && !stripGrokNoise && !stripGoogleAiNoise) {
       return (element.textContent ?? '').trim();
     }
     final buf = StringBuffer();
@@ -272,12 +287,19 @@ class DomFilter {
                   child.matches('a[role="button"], a[data-base-ui-click-trigger]'))) {
             continue;
           }
+          if (stripGoogleAiNoise &&
+              (tag == 'BUTTON' ||
+                  child.matches(_googleAiNoiseSelector) ||
+                  (child is web.HTMLElement && child.style.display == 'none'))) {
+            continue;
+          }
           walk(child);
         }
       }
     }
     walk(element);
-    return buf.toString().trim();
+    final result = buf.toString().trim();
+    return stripGoogleAiNoise ? result.replaceAll(RegExp(r'\s+'), ' ') : result;
   }
 
   /// Counts meaningful translatable word units across English, Spanish, French,
@@ -397,6 +419,10 @@ class DomFilter {
     return element.matches('li[data-streamdown="list-item"]') ||
         element.matches('[data-streamdown^="heading-"]') ||
         element.closest('div.wrap-break-word') != null;
+  }
+
+  static bool isGoogleAiContentNode(web.Element element) {
+    return element.closest('[data-container-id="main-col"][data-sfc-root="c"]') != null;
   }
 
   static bool _shouldSkipXGrokCandidate(web.Element element) {

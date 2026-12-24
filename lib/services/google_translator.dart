@@ -20,19 +20,23 @@ class GoogleTranslator implements TranslatorService {
   Future<String> translate(
     String text, {
     TargetLanguage target = TargetLanguage.zhCN,
+    String? sourceLang,
   }) async {
+    final sl = (sourceLang != null && sourceLang.isNotEmpty)
+        ? sourceLang
+        : detectGoogleSourceLang(text);
     final watch = Stopwatch()..start();
     final response = text.length > 1800
         ? await (() {
             BilinguaXLogger.info(
               'google',
-              'POST translate_a/single [${target.id}] (${text.length} chars): "${BilinguaXLogger.snippet(text)}"',
+              'POST translate_a/single [$sl->${target.id}] (${text.length} chars): "${BilinguaXLogger.snippet(text)}"',
             );
             return http
                 .post(
                   Uri.https('translate.googleapis.com', '/translate_a/single', {
                     'client': 'gtx',
-                    'sl': 'auto',
+                    'sl': sl,
                     'tl': target.id,
                     'dt': 't',
                   }),
@@ -44,14 +48,14 @@ class GoogleTranslator implements TranslatorService {
         : await (() {
             final uri = Uri.https('translate.googleapis.com', '/translate_a/single', {
               'client': 'gtx',
-              'sl': 'auto',
+              'sl': sl,
               'tl': target.id,
               'dt': 't',
               'q': text,
             });
             BilinguaXLogger.info(
               'google',
-              'GET translate_a/single (${text.length} chars): "${BilinguaXLogger.snippet(text)}"',
+              'GET translate_a/single [$sl->${target.id}] (${text.length} chars): "${BilinguaXLogger.snippet(text)}"',
             );
             return http.get(uri).timeout(const Duration(seconds: 8));
           })();
@@ -86,6 +90,87 @@ class GoogleTranslator implements TranslatorService {
     return result;
   }
 
+  Future<List<String>> _translateSingleScriptBatch(
+    List<String> texts, {
+    required TargetLanguage target,
+    required String sourceLang,
+  }) async {
+    if (texts.isEmpty) return const <String>[];
+    if (texts.length == 1) {
+      return [await translate(texts.first, target: target, sourceLang: sourceLang)];
+    }
+
+    final joined = texts.join(_batchDelimiter);
+    BilinguaXLogger.info(
+      'google',
+      'BATCH [$sourceLang->${target.id}] translating ${texts.length} item(s) in 1 request (${joined.length} chars)',
+    );
+
+    final translatedJoined = await translate(
+      joined,
+      target: target,
+      sourceLang: sourceLang,
+    );
+    final parts = translatedJoined
+        .split(_splitPattern)
+        .map((part) => part.trim())
+        .toList();
+
+    List<String> resolved;
+    if (parts.length == texts.length && parts.every((part) => part.isNotEmpty)) {
+      BilinguaXLogger.info(
+        'google',
+        'BATCH OK: aligned ${parts.length}/${texts.length} items from 1 API request',
+      );
+      resolved = parts;
+    } else {
+      // If delimiter markers were altered but every input is a single paragraph,
+      // reuse preserved blank-line breaks from this same response before falling back.
+      final inputsAreSingleParagraph = texts.every((t) => !_blankLinePattern.hasMatch(t));
+      final paraParts = inputsAreSingleParagraph
+          ? translatedJoined
+              .replaceAll('⸻', '')
+              .replaceAll('\r\n', '\n')
+              .replaceAll('\r', '\n')
+              .split(_blankLinePattern)
+              .map((part) => part.trim())
+              .where((part) => part.isNotEmpty)
+              .toList()
+          : const <String>[];
+
+      if (inputsAreSingleParagraph && paraParts.length == texts.length) {
+        BilinguaXLogger.info(
+          'google',
+          'BATCH OK (blank-line fallback): aligned ${paraParts.length}/${texts.length} items from 1 API request',
+        );
+        resolved = paraParts;
+      } else {
+        BilinguaXLogger.warn(
+          'google',
+          'BATCH delimiter mismatch (got ${parts.length} parts for ${texts.length} inputs); falling back individually',
+        );
+        resolved = <String>[];
+        for (final item in texts) {
+          resolved.add(await translate(item, target: target));
+        }
+        return resolved;
+      }
+    }
+
+    // Retry any individual item echoed back untranslated in a foreign script.
+    for (var i = 0; i < texts.length; i++) {
+      if (isUntranslatedEcho(texts[i], resolved[i], target)) {
+        final retrySl = detectGoogleSourceLang(texts[i]);
+        BilinguaXLogger.warn(
+          'google',
+          'BATCH item $i echoed source unchanged; retrying individually [$retrySl->${target.id}]',
+        );
+        resolved[i] = await translate(texts[i], target: target, sourceLang: retrySl);
+      }
+    }
+    return resolved;
+  }
+
   @override
   Future<List<String>> translateBatch(
     List<String> texts, {
@@ -96,55 +181,31 @@ class GoogleTranslator implements TranslatorService {
       return [await translate(texts.first, target: target)];
     }
 
-    final joined = texts.join(_batchDelimiter);
-    BilinguaXLogger.info(
-      'google',
-      'BATCH [${target.id}] translating ${texts.length} item(s) in 1 request (${joined.length} chars)',
-    );
+    // Partition by dominant script so Chinese/Korean/Japanese/English items
+    // on mixed timelines never poison Google's single-string language detection.
+    final buckets = <String, List<int>>{};
+    for (var i = 0; i < texts.length; i++) {
+      final bucket = classifyScriptBucket(texts[i]);
+      buckets.putIfAbsent(bucket, () => <int>[]).add(i);
+    }
 
-    final translatedJoined = await translate(joined, target: target);
-    final parts = translatedJoined
-        .split(_splitPattern)
-        .map((part) => part.trim())
-        .toList();
-
-    if (parts.length == texts.length && parts.every((part) => part.isNotEmpty)) {
-      BilinguaXLogger.info(
-        'google',
-        'BATCH OK: aligned ${parts.length}/${texts.length} items from 1 API request',
+    final results = List<String>.filled(texts.length, '');
+    for (final entry in buckets.entries) {
+      final indices = entry.value;
+      final groupTexts = [for (final idx in indices) texts[idx]];
+      final sl = (entry.key == 'ko' || entry.key == 'ja' || entry.key == 'th')
+          ? entry.key
+          : 'auto';
+      final groupResults = await _translateSingleScriptBatch(
+        groupTexts,
+        target: target,
+        sourceLang: sl,
       );
-      return parts;
-    }
-
-    // If delimiter markers were altered but every input is a single paragraph,
-    // reuse preserved blank-line breaks from this same response before falling back.
-    final inputsAreSingleParagraph = texts.every((t) => !_blankLinePattern.hasMatch(t));
-    if (inputsAreSingleParagraph) {
-      final paraParts = translatedJoined
-          .replaceAll('⸻', '')
-          .replaceAll('\r\n', '\n')
-          .replaceAll('\r', '\n')
-          .split(_blankLinePattern)
-          .map((part) => part.trim())
-          .where((part) => part.isNotEmpty)
-          .toList();
-      if (paraParts.length == texts.length) {
-        BilinguaXLogger.info(
-          'google',
-          'BATCH OK (blank-line fallback): aligned ${paraParts.length}/${texts.length} items from 1 API request',
-        );
-        return paraParts;
+      for (var i = 0; i < indices.length; i++) {
+        results[indices[i]] = groupResults[i];
       }
-    }
-
-    BilinguaXLogger.warn(
-      'google',
-      'BATCH delimiter mismatch (got ${parts.length} parts for ${texts.length} inputs); falling back individually',
-    );
-    final results = <String>[];
-    for (final item in texts) {
-      results.add(await translate(item, target: target));
     }
     return results;
   }
 }
+

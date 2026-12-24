@@ -5,6 +5,7 @@ import 'package:bilinguax/core/logger.dart';
 import 'package:bilinguax/core/system_locale.dart';
 import 'package:bilinguax/models/bilinguax_config.dart';
 import 'package:bilinguax/observers/mutation_watcher.dart';
+import 'package:bilinguax/services/translator.dart';
 import 'package:bilinguax/services/video_caption_hook.dart';
 import 'package:bilinguax/services/youtube_caption_hook.dart';
 import 'package:web/web.dart' as web;
@@ -694,9 +695,22 @@ Future<_ScanResult> _runScan({required String trigger}) async {
           final element = entry.$1;
           final paragraphs = entry.$2;
           final indices = entry.$3;
-          final slice = indices
-              .map((idx) => idx >= 0 && idx < translations.length ? translations[idx] : null)
-              .toList();
+          final slice = <String?>[];
+          for (var p = 0; p < indices.length; p++) {
+            final idx = indices[p];
+            final candidate =
+                idx >= 0 && idx < translations.length ? translations[idx] : null;
+            if (candidate != null &&
+                isUntranslatedEcho(paragraphs[p], candidate, scanTarget)) {
+              BilinguaXLogger.warn(
+                'content',
+                'Discarded untranslated echo for target=${scanTarget.id}: "${BilinguaXLogger.snippet(paragraphs[p])}"',
+              );
+              slice.add(null);
+            } else {
+              slice.add(candidate);
+            }
+          }
 
           if (slice.any((item) => item != null && item.isNotEmpty)) {
             if (paragraphs.length >= 2) {

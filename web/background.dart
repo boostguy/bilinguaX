@@ -137,6 +137,7 @@ Future<Map<String, Object>> _handleBatch(
   var apiCalls = 0;
   var charsSent = 0;
 
+  final echoedResults = <String, String>{};
   for (final chunk in chunks) {
     apiCalls += provider == TranslateProvider.mymemory ? chunk.length : 1;
     for (final item in chunk) {
@@ -144,7 +145,18 @@ Future<Map<String, Object>> _handleBatch(
     }
     final translatedChunk = await translator.translateBatch(chunk, target: target);
     for (var j = 0; j < chunk.length; j++) {
-      _cache.put(provider, chunk[j], translatedChunk[j], target: target);
+      final sourceText = chunk[j];
+      final translatedText = translatedChunk[j];
+      if (isUntranslatedEcho(sourceText, translatedText, target)) {
+        BilinguaXLogger.warn(
+          'background',
+          'Skipped caching untranslated echo [${provider.id}:${target.id}]: "${BilinguaXLogger.snippet(sourceText)}"',
+        );
+        echoedResults[_cache.normalizeKey(provider, sourceText, target: target)] =
+            translatedText;
+      } else {
+        _cache.put(provider, sourceText, translatedText, target: target);
+      }
     }
   }
 
@@ -152,7 +164,15 @@ Future<Map<String, Object>> _handleBatch(
     if (results[i] != null) continue;
     final text = rawTexts[i].trim();
     if (text.isEmpty) continue;
-    results[i] = _cache.get(provider, text, target: target);
+    final cached = _cache.get(provider, text, target: target);
+    if (cached != null) {
+      results[i] = cached;
+    } else {
+      final normKey = _cache.normalizeKey(provider, text, target: target);
+      if (echoedResults.containsKey(normKey)) {
+        results[i] = null;
+      }
+    }
   }
 
   final cachedCount = shortCacheHits + longCacheHits;
