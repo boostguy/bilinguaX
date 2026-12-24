@@ -159,6 +159,7 @@ class DomFilter {
   static final RegExp _arabicPattern = RegExp(r'[\u0600-\u06ff]');
   static final RegExp _devanagariPattern = RegExp(r'[\u0900-\u097f]');
   static final RegExp _thaiPattern = RegExp(r'[\u0e00-\u0e7f]');
+  static final RegExp _letterPattern = RegExp(r'\p{L}', unicode: true);
   static final RegExp _spacedWordPattern = RegExp(
     r"[\p{L}]+(?:['’][\p{L}]+)*",
     unicode: true,
@@ -327,21 +328,47 @@ class DomFilter {
   }
 
   /// Returns true when the text is already Chinese (skipping re-translation).
-  /// Japanese text (contains Kana or lang="ja") and Korean (contains Hangul)
-  /// are explicitly NOT treated as Chinese.
+  /// Japanese text (significant Kana or `lang="ja"` with Kana) and Korean
+  /// text (significant Hangul or `lang="ko"` with Hangul) are NOT treated as Chinese.
+  /// Handles Chinese X posts containing emojis, punctuation, English terms,
+  /// stray Korean/Japanese mentions (e.g. `#조희대`, `の`), or mis-tagged `lang`.
   static bool isAlreadyChinese(String rawText, {String langHint = ''}) {
     final lang = langHint.toLowerCase();
-    if (lang.startsWith('ja') || lang.startsWith('ko')) {
+    final cleaned = _cleanForCounting(rawText).replaceAll(RegExp(r'\s+'), '');
+    if (cleaned.isEmpty) return false;
+
+    final hanCount = _hanPattern.allMatches(cleaned).length;
+    if (hanCount == 0) return false;
+
+    final kanaCount = _kanaPattern.allMatches(cleaned).length;
+    final hangulCount = _hangulPattern.allMatches(cleaned).length;
+
+    // Only honor ja/ko lang hints when the text actually contains Kana/Hangul,
+    // because X occasionally mis-tags pure Chinese posts as ja or ko.
+    if (lang.startsWith('ja') && kanaCount > 0) return false;
+    if (lang.startsWith('ko') && hangulCount > 0) return false;
+
+    // Reject texts that are genuinely Japanese or Korean (not merely Chinese
+    // quoting a stray name, particle, or hashtag).
+    if (kanaCount >= 2 && kanaCount / (kanaCount + hanCount) >= 0.12) {
       return false;
     }
-    if (_kanaPattern.hasMatch(rawText) || _hangulPattern.hasMatch(rawText)) {
+    if (hangulCount >= 2 && hangulCount / (hangulCount + hanCount) >= 0.15) {
       return false;
     }
 
-    final compact = _cleanForCounting(rawText).replaceAll(RegExp(r'\s+'), '');
-    if (compact.isEmpty) return false;
-    final hanCount = _hanPattern.allMatches(compact).length;
-    return hanCount / compact.length >= 0.25;
+    // Honor explicit zh lang hint when Han text is present and the text is not
+    // Kana/Hangul-dominant (while still allowing all-English paragraphs in
+    // mixed multi-paragraph posts to be translated).
+    if (lang.startsWith('zh') && hanCount >= 2) {
+      return true;
+    }
+
+    // Measure Han share against actual Unicode letters so emojis, ZWJ
+    // sequences, and punctuation cannot artificially lower the ratio.
+    final letterCount = _letterPattern.allMatches(cleaned).length;
+    if (letterCount == 0) return false;
+    return hanCount / letterCount >= 0.25;
   }
 
   /// Returns true when [rawText] already matches the selected [target] language.
