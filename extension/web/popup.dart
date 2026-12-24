@@ -270,6 +270,7 @@ Future<void> main() async {
     BilinguaXLogger.enabled = next.enableLogging;
     await _storageSet(next.toMap().jsify()).toDart;
 
+    String? overrideStatus;
     if (activeTabId != null) {
       try {
         final res = await _tabsSendMessage(
@@ -279,14 +280,26 @@ Future<void> main() async {
         final map = res?.dartify();
         if (map is Map && map['ok'] == true) {
           final translated = map['translated'] == true;
+          final count = map['count'] is int ? map['count'] as int : 0;
+          final failed = map['failed'] is int ? map['failed'] as int : 0;
+          final err = map['error']?.toString();
           setButtonState(translated);
+          if (count == 0 && failed > 0) {
+            overrideStatus = 'Translation failed: ${err ?? 'API error'}';
+          }
+        } else if (map is Map && map['ok'] == false && map['blocked'] != true) {
+          setButtonState(false);
+          final err = map['error']?.toString();
+          overrideStatus = 'Translation failed: ${err ?? 'API error'}';
         }
       } catch (_) {
         // Tab may be a restricted chrome:// page or need a refresh.
       }
     }
 
-    if (message != null) {
+    if (overrideStatus != null) {
+      statusText.textContent = overrideStatus;
+    } else if (message != null) {
       statusText.textContent = message;
     }
   }
@@ -356,6 +369,7 @@ Future<void> main() async {
     'change',
     ((web.Event _event) {
       final next = readFormConfig();
+      statusText.textContent = 'Switching to ${next.targetLanguage.label}...';
       unawaited(() async {
         await persistAndNotifyConfig(
           next,
@@ -370,6 +384,7 @@ Future<void> main() async {
     'change',
     ((web.Event _event) {
       final next = readFormConfig();
+      statusText.textContent = 'Switching to ${next.provider.label}...';
       unawaited(() async {
         await persistAndNotifyConfig(
           next,
@@ -514,16 +529,31 @@ Future<void> main() async {
       final map = res?.dartify();
       if (map is Map && map['ok'] == true) {
         final count = map['count'] is int ? map['count'] as int : 0;
+        final failed = map['failed'] is int ? map['failed'] as int : 0;
+        final skippedChinese = map['skippedChinese'] is int ? map['skippedChinese'] as int : 0;
+        final err = map['error']?.toString();
         setButtonState(count > 0);
-        statusText.textContent = count > 0
-            ? 'Translated $count blocks.'
-            : 'No eligible text found.';
-        BilinguaXLogger.info('popup', 'Translate completed: count=$count');
+        if (count > 0 && failed > 0) {
+          statusText.textContent = 'Translated $count blocks ($failed failed).';
+        } else if (count > 0) {
+          statusText.textContent = 'Translated $count blocks.';
+        } else if (failed > 0) {
+          statusText.textContent = 'Translation failed: ${err ?? 'API error'}';
+        } else if (skippedChinese > 0) {
+          statusText.textContent = 'No translatable text found (already Chinese).';
+        } else {
+          statusText.textContent = 'No eligible text found.';
+        }
+        BilinguaXLogger.info(
+          'popup',
+          'Translate completed: count=$count failed=$failed skippedChinese=$skippedChinese',
+        );
         unawaited(refreshDailyStats());
       } else if (map is Map && map['blocked'] == true) {
         setButtonState(false);
         statusText.textContent = 'Domain is blacklisted; translation disabled.';
       } else {
+        setButtonState(false);
         final err = map is Map ? map['error'] : 'Unknown response';
         statusText.textContent = 'Translation failed: $err';
         BilinguaXLogger.warn('popup', 'Translate failed response: $map');

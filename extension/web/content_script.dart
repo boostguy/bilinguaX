@@ -29,8 +29,34 @@ DomainPolicy _sitePolicy = DomainPolicy.manual;
 late final MutationWatcher _watcher;
 late final VideoCaptionHook _captionHook;
 late final YouTubeCaptionHook _ytCaptionHook;
+class _BatchResult {
+  final List<String?>? translations;
+  final String? error;
+
+  const _BatchResult(this.translations, [this.error]);
+}
+
+class _ScanResult {
+  final int count;
+  final int failed;
+  final int skippedChinese;
+  final String? error;
+
+  const _ScanResult({
+    required this.count,
+    this.failed = 0,
+    this.skippedChinese = 0,
+    this.error,
+  });
+}
+
 bool _isScanning = false;
 bool _rescanPending = false;
+Future<_ScanResult>? _activeScanFuture;
+int _scanGeneration = 0;
+TranslateProvider? _activeScanProvider;
+TargetLanguage? _activeScanTarget;
+_ScanResult _lastScanResult = const _ScanResult(count: 0);
 bool _isTranslated = false;
 bool _manualActive = false;
 bool _contextInvalidated = false;
@@ -99,15 +125,15 @@ Future<BilinguaXConfig> _loadConfig() async {
   return const BilinguaXConfig();
 }
 
-Future<List<String?>?> _requestBatchTranslation(
+Future<_BatchResult> _requestBatchTranslationResult(
   List<String> texts,
   TranslateProvider provider,
   TargetLanguage target,
 ) async {
-  if (texts.isEmpty) return const <String?>[];
+  if (texts.isEmpty) return const _BatchResult(<String?>[]);
   if (!_isExtensionContextValid()) {
     _handleContextInvalidated();
-    return null;
+    return const _BatchResult(null, 'Extension context invalidated');
   }
   try {
     final res = await _sendMessage({
@@ -126,23 +152,37 @@ Future<List<String?>?> _requestBatchTranslation(
         'content',
         'Batch [${provider.id}:${target.id}] resolved ${rawList.length} item(s): cached=$cachedCount apiCalls=$apiCalls',
       );
-      return rawList
-          .map((item) => item is String && item.trim().isNotEmpty ? item.trim() : null)
-          .toList();
+      return _BatchResult(
+        rawList
+            .map((item) => item is String && item.trim().isNotEmpty ? item.trim() : null)
+            .toList(),
+      );
     }
+    final errMsg = map is Map && map['error'] != null
+        ? map['error'].toString()
+        : 'Unexpected translation response';
     BilinguaXLogger.warn(
       'content',
       'Batch translation failed [${provider.id}:${target.id}]: $map',
     );
+    return _BatchResult(null, errMsg);
   } catch (err) {
     if (_isInvalidatedError(err)) {
       _handleContextInvalidated(err);
-      return null;
+      return const _BatchResult(null, 'Extension context invalidated');
     }
     BilinguaXLogger.error('content', 'sendMessage(translateBatch) threw an error', err);
-    return null;
+    return _BatchResult(null, err.toString());
   }
-  return null;
+}
+
+Future<List<String?>?> _requestBatchTranslation(
+  List<String> texts,
+  TranslateProvider provider,
+  TargetLanguage target,
+) async {
+  final result = await _requestBatchTranslationResult(texts, provider, target);
+  return result.translations;
 }
 
 void _appendTranslation(web.Element source, String translatedText) {
@@ -434,30 +474,70 @@ int _clearInjectedNodes() {
       el.removeAttribute(_origSigAttr);
     }
   }
+  _scanGeneration += 1;
   _isTranslated = false;
   BilinguaXLogger.info('content', 'Show Origin: cleared $clearedCount injected node(s).');
   return clearedCount;
 }
 
-Future<int> _scanPage({String trigger = 'auto'}) async {
+Map<String, Object?> _scanResponsePayload(_ScanResult result) {
+  final ok = result.count > 0 || result.failed == 0;
+  return {
+    'ok': ok,
+    'policy': _sitePolicy.id,
+    'translated': result.count > 0,
+    'count': result.count,
+    'failed': result.failed,
+    'skippedChinese': result.skippedChinese,
+    if (result.error != null) 'error': result.error,
+  };
+}
+
+Future<_ScanResult> _scanPage({
+  String trigger = 'auto',
+  bool waitForInFlight = false,
+}) async {
   if (!_isExtensionContextValid()) {
     _handleContextInvalidated();
-    return 0;
+    return const _ScanResult(count: 0, error: 'Extension context invalidated');
   }
   if (!_config.enabled || !_shouldAutoTranslate()) {
-    return _countInjectedNodes();
+    return _ScanResult(count: _countInjectedNodes());
   }
   if (_isScanning) {
     _rescanPending = true;
     BilinguaXLogger.info('content', 'Scan already running; queued follow-up ($trigger)');
-    return _countInjectedNodes();
+    if (!waitForInFlight) {
+      return _ScanResult(count: _countInjectedNodes());
+    }
+    var latest = _lastScanResult;
+    for (var i = 0; i < 4; i++) {
+      final inflight = _activeScanFuture;
+      if (inflight == null) break;
+      latest = await inflight;
+      if (!_isScanning && !_rescanPending) break;
+    }
+    return latest;
   }
+  final future = _runScan(trigger: trigger);
+  _activeScanFuture = future;
+  return future;
+}
+
+Future<_ScanResult> _runScan({required String trigger}) async {
   _isScanning = true;
   _rescanPending = false;
+  final myGen = _scanGeneration;
+  final scanProvider = _config.provider;
+  final scanTarget = _config.targetLanguage;
+  _activeScanProvider = scanProvider;
+  _activeScanTarget = scanTarget;
   final watch = Stopwatch()..start();
   var translatedNow = 0;
   var skipped = 0;
+  var skippedChinese = 0;
   var failed = 0;
+  String? lastError;
 
   try {
     final hostname = web.window.location.hostname;
@@ -471,7 +551,7 @@ Future<int> _scanPage({String trigger = 'auto'}) async {
 
     BilinguaXLogger.info(
       'content',
-      'Scan start ($trigger) host=$hostname site=${site.name} provider=${_config.provider.id} '
+      'Scan start ($trigger) host=$hostname site=${site.name} provider=${scanProvider.id} '
           'minWords=${_config.minWords} candidates=${candidates.length}',
     );
 
@@ -499,6 +579,9 @@ Future<int> _scanPage({String trigger = 'auto'}) async {
 
       if (!verdict.shouldTranslate) {
         skipped += 1;
+        if (verdict.reason.toLowerCase().contains('chinese')) {
+          skippedChinese += 1;
+        }
         BilinguaXLogger.info(
           'filter',
           'SKIP <${element.tagName.toLowerCase()}> (${verdict.wordCount}w) reason="${verdict.reason}" '
@@ -550,18 +633,29 @@ Future<int> _scanPage({String trigger = 'auto'}) async {
     }
 
     if (queued.isNotEmpty) {
-      final translations = await _requestBatchTranslation(
+      final batchRes = await _requestBatchTranslationResult(
         batchedTexts,
-        _config.provider,
-        _config.targetLanguage,
+        scanProvider,
+        scanTarget,
       );
 
+      // Ignore results from a scan invalidated by Show Origin, blacklist, or an engine switch.
+      if (!_contextInvalidated && myGen != _scanGeneration) {
+        BilinguaXLogger.info(
+          'content',
+          'Scan ($trigger) invalidated while in flight; discarding stale batch result.',
+        );
+        return _ScanResult(count: _countInjectedNodes());
+      }
+
+      final translations = batchRes.translations;
       if (_contextInvalidated || translations == null) {
         for (final entry in queued) {
           entry.$1.removeAttribute(DomFilter.processedAttr);
           entry.$1.removeAttribute(_origSigAttr);
         }
         failed = queued.length;
+        lastError = batchRes.error ?? 'Translation request failed (${scanProvider.label})';
       } else {
         for (final entry in queued) {
           final element = entry.$1;
@@ -583,6 +677,7 @@ Future<int> _scanPage({String trigger = 'auto'}) async {
             translatedNow += 1;
           } else {
             failed += 1;
+            lastError ??= 'Empty translation returned by ${scanProvider.label}';
             element.removeAttribute(DomFilter.processedAttr);
             element.removeAttribute(_origSigAttr);
           }
@@ -597,21 +692,42 @@ Future<int> _scanPage({String trigger = 'auto'}) async {
     BilinguaXLogger.info(
       'content',
       'Scan done ($trigger) in ${watch.elapsedMilliseconds}ms: '
-          'added=$translatedNow failed=$failed skipped=$skipped totalInjected=$totalInjected',
+          'added=$translatedNow failed=$failed skipped=$skipped totalInjected=$totalInjected'
+          '${lastError != null ? ' error="$lastError"' : ''}',
     );
-    return totalInjected;
+    final result = _ScanResult(
+      count: totalInjected,
+      failed: failed,
+      skippedChinese: skippedChinese,
+      error: lastError,
+    );
+    _lastScanResult = result;
+    return result;
   } catch (err) {
     if (_isInvalidatedError(err)) {
       _handleContextInvalidated(err);
     } else {
       BilinguaXLogger.error('content', 'Unexpected scan error ($trigger)', err);
     }
-    return _countInjectedNodes();
+    final result = _ScanResult(
+      count: _countInjectedNodes(),
+      failed: failed,
+      skippedChinese: skippedChinese,
+      error: err.toString(),
+    );
+    _lastScanResult = result;
+    return result;
   } finally {
     _isScanning = false;
+    _activeScanProvider = null;
+    _activeScanTarget = null;
     if (_rescanPending && _shouldAutoTranslate() && _isExtensionContextValid()) {
       _rescanPending = false;
-      unawaited(_scanPage(trigger: 'queued'));
+      final next = _runScan(trigger: 'queued');
+      _activeScanFuture = next;
+      unawaited(next);
+    } else {
+      _activeScanFuture = null;
     }
   }
 }
@@ -789,20 +905,19 @@ Future<void> main() async {
 
         if (action == 'configUpdated') {
           final isActive = _sitePolicy == DomainPolicy.whitelisted || _manualActive;
-          if (isActive && engineChanged && (_countInjectedNodes() > 0 || _sitePolicy == DomainPolicy.whitelisted)) {
+          if (isActive &&
+              engineChanged &&
+              (_countInjectedNodes() > 0 ||
+                  _isScanning ||
+                  _sitePolicy == DomainPolicy.whitelisted)) {
             _clearInjectedNodes();
             _config = _config.copyWith(enabled: true);
             _startWatchers();
-            _scanPage(trigger: 'target:updated').then((count) {
+            _scanPage(trigger: 'target:updated', waitForInFlight: true).then((result) {
               if (!_isExtensionContextValid()) return;
               sendResponse.callAsFunction(
                 null,
-                {
-                  'ok': true,
-                  'policy': _sitePolicy.id,
-                  'translated': count > 0,
-                  'count': count,
-                }.jsify(),
+                _scanResponsePayload(result).jsify(),
               );
             }).catchError((Object err) {
               if (_isInvalidatedError(err)) {
@@ -820,16 +935,11 @@ Future<void> main() async {
             _config = _config.copyWith(enabled: true);
             _startWatchers();
             if (prevPolicy != DomainPolicy.whitelisted || _countInjectedNodes() == 0) {
-              _scanPage(trigger: 'whitelist:updated').then((count) {
+              _scanPage(trigger: 'whitelist:updated', waitForInFlight: true).then((result) {
                 if (!_isExtensionContextValid()) return;
                 sendResponse.callAsFunction(
                   null,
-                  {
-                    'ok': true,
-                    'policy': _sitePolicy.id,
-                    'translated': count > 0,
-                    'count': count,
-                  }.jsify(),
+                  _scanResponsePayload(result).jsify(),
                 );
               }).catchError((Object err) {
                 if (_isInvalidatedError(err)) {
@@ -863,21 +973,22 @@ Future<void> main() async {
         }
 
         // Manual Translate action (allowed on both whitelisted and other sites).
-        _clearInjectedNodes();
+        final sameEngineInFlight = _isScanning &&
+            !engineChanged &&
+            _activeScanProvider == _config.provider &&
+            _activeScanTarget == _config.targetLanguage;
+        if (!sameEngineInFlight) {
+          _clearInjectedNodes();
+        }
         _manualActive = true;
         _config = _config.copyWith(enabled: true);
         _startWatchers();
 
-        _scanPage(trigger: 'popup:translate').then((count) {
+        _scanPage(trigger: 'popup:translate', waitForInFlight: true).then((result) {
           if (!_isExtensionContextValid()) return;
           sendResponse.callAsFunction(
             null,
-            {
-              'ok': true,
-              'policy': _sitePolicy.id,
-              'translated': count > 0,
-              'count': count,
-            }.jsify(),
+            _scanResponsePayload(result).jsify(),
           );
         }).catchError((Object err) {
           if (_isInvalidatedError(err)) {
