@@ -154,3 +154,9 @@ dart analyze
 ```
 
 To keep your extension ID consistent when packing `.crx` files, keep `extension/keys/extension.pem` backed up securely and never commit it to Git (it is ignored by `.gitignore`).
+
+---
+
+<p align="center">
+  <sub>Powered by <a href="https://aistudio.google.com/">Google AI Studio</a></sub>
+</p>
