@@ -115,12 +115,30 @@ class DomFilter {
     '[data-testid="birdwatchPivot"] div[dir="auto"]',
     'article[data-testid="tweet"] div[lang]',
     'div[dir="auto"][lang]',
-    '[data-testid="twitterArticleReadView"] p',
-    '[data-testid="twitterArticleReadView"] h1',
-    '[data-testid="twitterArticleReadView"] h2',
     '[data-testid="card.layoutLarge.detail"] div[dir="auto"]',
     '[data-testid="card.layoutSmall.detail"] div[dir="auto"]',
   ];
+
+  static const List<String> _xArticleSelectors = [
+    '[data-testid="twitterArticleReadView"] [data-testid="twitter-article-title"]',
+    '[data-testid="twitterArticleRichTextView"] .public-DraftStyleDefault-block',
+    '[data-testid="twitterArticleRichTextView"] [data-block="true"]',
+    '[data-testid="twitterArticleReadView"] p',
+    '[data-testid="twitterArticleReadView"] h1',
+    '[data-testid="twitterArticleReadView"] h2',
+    '[data-testid="twitterArticleReadView"] h3',
+    '[data-testid="twitterArticleReadView"] blockquote',
+    '[data-testid="twitterArticleReadView"] li',
+  ];
+
+  static const String _xArticleExcludedAncestor =
+      'pre, [data-testid="markdown-code-block"], .longform-code-block, '
+      '[class*="code-block"], [data-streamdown="code-block"], '
+      'section.longform-atomic, figure, [data-testid="User-Name"], '
+      '[data-testid="UserAvatar-Container"], [data-testid="videoPlayer"], '
+      '[data-testid="videoComponent"], [role="group"], [role="button"], '
+      '[role="tablist"], [role="menu"], [role="dialog"], '
+      'nav, header, footer, aside, form, button, time';
 
   static const List<String> _xTrendingSelectors = [
     'h1.text-title4',
@@ -452,6 +470,50 @@ class DomFilter {
     return element.closest('[data-container-id="main-col"][data-sfc-root="c"]') != null;
   }
 
+  static bool _isInsideEmbeddedXArticleWidget(web.Element element) {
+    final articleView = element.closest('[data-testid="twitterArticleReadView"]');
+    if (articleView == null) return false;
+    final embedded = element.closest(
+      '[data-testid="tweet"], [data-testid="simpleTweet"], '
+      '[data-testid="quoteTweet"], [data-testid="tweetText"], '
+      '[data-testid="card.wrapper"]',
+    );
+    if (embedded == null) return false;
+    return !embedded.isSameNode(articleView) && articleView.contains(embedded);
+  }
+
+  static bool _shouldSkipXPostCandidate(web.Element element) {
+    return element.closest('[data-testid="twitterArticleReadView"]') != null;
+  }
+
+  static bool _shouldSkipXArticleCandidate(
+    web.Element element,
+    List<web.Element> existing,
+  ) {
+    if (element.closest(_xArticleExcludedAncestor) != null) return true;
+    if (element.closest(_nonContentAncestorSelector) != null) return true;
+    if (_isInsideEmbeddedXArticleWidget(element)) return true;
+    if (_isVisiblyHidden(element)) return true;
+    final tag = element.tagName.toUpperCase();
+    if (tag == 'SECTION' ||
+        tag == 'FIGURE' ||
+        element.classList.contains('longform-atomic')) {
+      return true;
+    }
+    if (element.querySelector(
+          'pre, [data-testid="markdown-code-block"], .longform-code-block, '
+          '[data-testid="simpleTweet"], [data-testid="quoteTweet"], '
+          'article[data-testid="tweet"]',
+        ) !=
+        null) {
+      return true;
+    }
+    if (_hasAncestorIn(existing, element) || _hasDescendantIn(existing, element)) {
+      return true;
+    }
+    return false;
+  }
+
   static bool _shouldSkipXGrokCandidate(web.Element element) {
     if (element.closest('[data-streamdown="code-block"]') != null) {
       return true;
@@ -477,7 +539,15 @@ class DomFilter {
         return results;
       }
       for (final selector in _xPostSelectors) {
-        _collect(document, selector, results);
+        _collect(document, selector, results, skip: _shouldSkipXPostCandidate);
+      }
+      for (final selector in _xArticleSelectors) {
+        _collect(
+          document,
+          selector,
+          results,
+          skip: (el) => _shouldSkipXArticleCandidate(el, results),
+        );
       }
       if (isXTrendingPath(pathname)) {
         for (final selector in _xTrendingSelectors) {
