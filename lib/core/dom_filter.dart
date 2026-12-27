@@ -222,6 +222,34 @@ class DomFilter {
         (path == '/search' || path.startsWith('/search/'));
   }
 
+  static final RegExp _gitHubRepoRootPattern = RegExp(r'^/[^/]+/[^/]+/?$');
+  static final RegExp _gitHubTreePattern = RegExp(r'^/[^/]+/[^/]+/tree(?:/|$)');
+
+  static const String _gitHubReadmeContainerSelector =
+      'article.markdown-body, #readme .markdown-body, [data-testid="readme"] .markdown-body';
+
+  static const String _gitHubFileTreeAncestorSelector =
+      'tr.react-directory-row, .react-directory-row, '
+      'table[aria-labelledby="folders-and-files"], '
+      '#repos-file-tree, [data-testid="repos-file-tree"], [role="tree"]';
+
+  static bool isGitHubRepoTreePage(
+    String hostname,
+    String pathname,
+    web.Document document,
+  ) {
+    final host = hostname.toLowerCase();
+    if (host != 'github.com' && host != 'www.github.com') return false;
+    final path = pathname.toLowerCase();
+    if (_gitHubTreePattern.hasMatch(path)) return true;
+    if (_gitHubRepoRootPattern.hasMatch(path) &&
+        document.querySelector('tr.react-directory-row, #readme, article.markdown-body') !=
+            null) {
+      return true;
+    }
+    return document.querySelector('tr.react-directory-row') != null;
+  }
+
   static bool isExcludedPage(String hostname, String pathname) {
     return detectSite(hostname) == TargetSite.x && isXNotificationsPath(pathname);
   }
@@ -620,6 +648,40 @@ class DomFilter {
       return results;
     }
 
+    // GitHub repo root / tree pages: translate only README prose, never file tree or commits.
+    if (isGitHubRepoTreePage(hostname, pathname, document)) {
+      final readmes = document.querySelectorAll(_gitHubReadmeContainerSelector);
+      for (var i = 0; i < readmes.length; i++) {
+        final readme = readmes.item(i);
+        if (readme is! web.Element) continue;
+        final nodes = readme.querySelectorAll('p, blockquote, li, h1, h2, h3, h4');
+        for (var j = 0; j < nodes.length; j++) {
+          final el = nodes.item(j);
+          if (el is! web.Element) continue;
+          if (el.closest(_nonContentAncestorSelector) != null ||
+              el.closest(_uiContainerSelector) != null ||
+              el.closest('.highlight, .snippet-clipboard-content') != null ||
+              _isVisiblyHidden(el)) {
+            continue;
+          }
+          if (el.tagName.toUpperCase() == 'LI' &&
+              el.querySelector('p, ul, ol, pre, blockquote') != null) {
+            continue;
+          }
+          if (!_containsNode(results, el) &&
+              !_hasAncestorIn(results, el) &&
+              !_hasDescendantIn(results, el)) {
+            results.add(el);
+          }
+        }
+      }
+      BilinguaXLogger.info(
+        'collect',
+        'GitHub README candidates collected: ${results.length} (file tree excluded)',
+      );
+      return results;
+    }
+
     // General web pages: restrict strictly to main body containers.
     final containers = document.querySelectorAll(_mainContainerSelector);
     BilinguaXLogger.info(
@@ -635,6 +697,7 @@ class DomFilter {
         if (el is! web.Element) continue;
         if (el.closest(_nonContentAncestorSelector) != null ||
             el.closest(_uiContainerSelector) != null ||
+            el.closest(_gitHubFileTreeAncestorSelector) != null ||
             _isVisiblyHidden(el)) {
           continue;
         }
