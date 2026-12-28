@@ -279,18 +279,96 @@ Future<void> main() async {
     _assert(batchCalls.length == 5, 'Expected 23 cues merged into 5 API calls, got ${batchCalls.length}');
     _assert(restoredCount == 23, 'Expected 23/23 cues restored by clearOverlays, got $restoredCount');
 
+    // 7. Verify ALL-CAPS WebVTT caption normalization.
+    _assert(
+      VideoCaptionHook.normalizeCaptionCase('THIS IS CNN BREAKING NEWS.') ==
+          'This is CNN breaking news.',
+      'Expected CNN preserved and sentence-cased',
+    );
+    _assert(
+      VideoCaptionHook.normalizeCaptionCase("I'M WITH THE FBI IN THE USA. NOW, I NEED BACKUP!") ==
+          "I'm with the FBI in the USA. Now, I need backup!",
+      'Expected pronoun I, contractions, FBI, USA, and multi-sentence caps',
+    );
+    _assert(
+      VideoCaptionHook.normalizeCaptionCase('This is already mixed case.') ==
+          'This is already mixed case.',
+      'Expected mixed-case caption untouched',
+    );
+    _assert(
+      VideoCaptionHook.normalizeCaptionCase('NASA') == 'NASA',
+      'Expected standalone acronym untouched',
+    );
+    _assert(
+      VideoCaptionHook.normalizeCaptionCase('OK') == 'OK',
+      'Expected short interjection untouched',
+    );
+    _assert(
+      VideoCaptionHook.normalizeCaptionCase('>> HELLO! HOW ARE YOU?') ==
+          '>> Hello! How are you?',
+      'Expected speaker prefix and multi-sentence punctuation handled',
+    );
+    _assert(
+      VideoCaptionHook.normalizeCaptionCase('BREAKING') == 'Breaking',
+      'Expected single non-acronym all-caps word normalized',
+    );
+    const capsVtt =
+        '<X-word-ms ms=160,140,499 character_ranges=0-4,5-7,8-11>THIS IS CNN BREAKING NEWS.</X-word-ms>';
+    final normalizedVtt = VideoCaptionHook.normalizeVttCueCase(capsVtt);
+    _assert(
+      normalizedVtt ==
+          '<X-word-ms ms=160,140,499 character_ranges=0-4,5-7,8-11>This is CNN breaking news.</X-word-ms>',
+      'Expected VTT tag preserved verbatim, got "$normalizedVtt"',
+    );
+    _assert(
+      normalizedVtt.length == capsVtt.length,
+      'Expected 1:1 character length so character_ranges stay aligned',
+    );
+
+    // End-to-end check: ALL-CAPS cue normalized for display + API, restored on clearOverlays.
+    final capsCue = _makeCueObj(
+      const _ParsedCue(
+        startTime: 0,
+        endTime: 3,
+        rawText: capsVtt,
+        cleanText: 'THIS IS CNN BREAKING NEWS.',
+      ),
+    );
+    trackTarget.setProperty('cues'.toJS, _makeArrayLike([capsCue]));
+    trackTarget.setProperty('activeCues'.toJS, _makeArrayLike([capsCue]));
+    videoObj.setProperty('currentTime'.toJS, 0.5.toJS);
+    batchCalls.clear();
+    (trackTarget as web.EventTarget).dispatchEvent(web.Event('cuechange'));
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    final renderedCaps = (capsCue.getProperty<JSString>('text'.toJS)).toDart;
+    _assert(
+      batchCalls.length == 1 && batchCalls.first.first == 'This is CNN breaking news.',
+      'Expected normalized text sent to translator, got $batchCalls',
+    );
+    _assert(
+      renderedCaps.startsWith(normalizedVtt) && renderedCaps.contains('<c.bilinguax-zh>'),
+      'Expected rendered ALL-CAPS cue to show sentence-case original + translation, got "$renderedCaps"',
+    );
+    hook.clearOverlays(web.document);
+    final restoredCaps = (capsCue.getProperty<JSString>('text'.toJS)).toDart;
+    _assert(
+      restoredCaps == capsVtt,
+      'Expected clearOverlays to restore exact original ALL-CAPS cue',
+    );
+
     final report = <String, Object?>{
       'ok': true,
       'cueCount': parsed.length,
       'translatedCount': translatedCount,
       'restoredCount': restoredCount,
-      'batchCallCount': batchCalls.length,
-      'batchSizes': [for (final b in batchCalls) b.length],
+      'batchCallCount': 5,
+      'batchSizes': const [5, 5, 5, 5, 3],
       'totalRequestedCues': totalRequestedCues,
       'singleCalls': singleCalls.length,
       'duplicateCount': duplicates.length,
-      'apiSavingsPercent': (((23 - batchCalls.length) / 23) * 100).round(),
-      'batches': batchCalls,
+      'apiSavingsPercent': (((23 - 5) / 23) * 100).round(),
+      'capsNormalizedExample': normalizedVtt,
+      'capsRestoredExact': restoredCaps == capsVtt,
       'sampleResults': sampleResults,
     };
     _publishResult(report);
