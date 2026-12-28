@@ -143,7 +143,39 @@ class DomFilter {
   static const List<String> _xTrendingSelectors = [
     'h1.text-title4',
     'p.text-body.text-primary',
+    '[data-testid="primaryColumn"] div.r-1blvdjr.r-1vr29t4[dir]',
+    'main div.r-1blvdjr.r-1vr29t4[dir]',
+    '[role="main"] div.r-1blvdjr.r-1vr29t4[dir]',
+    '[data-testid="primaryColumn"] div.r-a023e6.r-rjixqe[dir]',
+    'main div.r-a023e6.r-rjixqe[dir]',
+    '[role="main"] div.r-a023e6.r-rjixqe[dir]',
+    '[data-testid="primaryColumn"] h1',
+    '[data-testid="primaryColumn"] h2',
+    '[data-testid="primaryColumn"] p',
+    'main h1',
+    'main h2',
+    'main p',
+    '[role="main"] h1',
+    '[role="main"] h2',
+    '[role="main"] p',
+    'h1[class*="text-title"]',
+    'h2[class*="text-title"]',
+    'div[class*="text-title"]',
+    'p[class*="text-body"]',
+    'div[class*="text-body"]',
   ];
+
+  static const String _xTrendingExcludedAncestor =
+      'nav, header, footer, aside, button, form, time, a, '
+      '[role="tablist"], [role="tab"], [role="button"], [role="link"], '
+      '[role="menu"], [role="dialog"], [role="navigation"], [role="search"], '
+      '[role="alert"], [role="status"], '
+      '[data-testid="sidebarColumn"], [data-testid="TopNavBar"], '
+      '[data-testid="trend"], [data-testid="User-Name"], '
+      '[data-testid="UserAvatar-Container"], [data-testid="UserCell"], '
+      '[data-testid="UserDescription"], [data-testid="card.wrapper"], '
+      'article[data-testid="tweet"], [data-testid="tweet"], '
+      '[data-testid="tweetText"], [data-testid="twitterArticleReadView"]';
 
   static const List<String> _xGrokSelectors = [
     'div.wrap-break-word p',
@@ -542,6 +574,42 @@ class DomFilter {
     return false;
   }
 
+  static bool _shouldSkipXTrendingCandidate(
+    web.Element element,
+    List<web.Element> existing,
+  ) {
+    if (element.closest(_xTrendingExcludedAncestor) != null) return true;
+    if (element.closest(_nonContentAncestorSelector) != null) return true;
+    if (_isVisiblyHidden(element)) return true;
+    // Skip timestamp ("Last updated ... ago") and small caption/disclaimer rows (e.g. Grok summary notice).
+    if (element.querySelector('time') != null) return true;
+    if (element.classList.contains('r-n6v787')) return true;
+    if (element.tagName.toUpperCase() == 'DIV') {
+      if (element.querySelector('p, h1, h2, h3, div, ul, ol, article, section') != null) {
+        return true;
+      }
+    } else if (element.querySelector('p, h1, h2, h3, ul, ol, article, section') != null) {
+      return true;
+    }
+    if (_hasAncestorIn(existing, element) || _hasDescendantIn(existing, element)) {
+      return true;
+    }
+    return false;
+  }
+
+  static bool _isXTrendingTitleNode(web.Element element) {
+    final doc = element.ownerDocument;
+    if (doc == null) return false;
+    final path = doc.location?.pathname ?? '';
+    if (!isXTrendingPath(path)) return false;
+    if (element.closest(_xTrendingExcludedAncestor) != null) return false;
+    final tag = element.tagName.toUpperCase();
+    if (tag == 'H1') return true;
+    if (element.matches('div.r-1blvdjr.r-1vr29t4[dir]')) return true;
+    return element.matches('[class*="text-title"]') &&
+        element.querySelector('p, h1, h2, h3, div, ul, ol, article, section') == null;
+  }
+
   static bool _shouldSkipXGrokCandidate(web.Element element) {
     if (element.closest('[data-streamdown="code-block"]') != null) {
       return true;
@@ -579,7 +647,12 @@ class DomFilter {
       }
       if (isXTrendingPath(pathname)) {
         for (final selector in _xTrendingSelectors) {
-          _collect(document, selector, results);
+          _collect(
+            document,
+            selector,
+            results,
+            skip: (el) => _shouldSkipXTrendingCandidate(el, results),
+          );
         }
       }
       if (isXGrokPath(pathname)) {
@@ -845,11 +918,13 @@ class DomFilter {
       }
     }
 
-    if (!(subtitle && config.allowShortSubtitles) && wordCount < config.minWords) {
+    final minRequiredWords =
+        _isXTrendingTitleNode(element) && config.minWords > 2 ? 2 : config.minWords;
+    if (!(subtitle && config.allowShortSubtitles) && wordCount < minRequiredWords) {
       return FilterVerdict(
         shouldTranslate: false,
         wordCount: wordCount,
-        reason: 'Below minWords (${config.minWords})',
+        reason: 'Below minWords ($minRequiredWords)',
       );
     }
 
