@@ -35,6 +35,7 @@ class YouTubeCaptionHook {
   static const String expandedWindowClass = 'bilinguax-yt-expanded';
   static const String _lastTextAttr = 'data-bilinguax-last-yt-sub';
   static const String _pendingAttr = 'data-bilinguax-yt-pending';
+  static const String _renderedForAttr = 'data-bilinguax-rendered-for';
   static const String _videoHookedAttr = 'data-bilinguax-yt-video-hooked';
   static const String _containerSelector = '.ytp-caption-window-container';
   static const String _yellowColor = '#fef08a';
@@ -47,9 +48,15 @@ class YouTubeCaptionHook {
   web.MutationObserver? _observer;
   web.Element? _observedContainer;
   Timer? _throttleTimer;
+  final List<Timer> _toggleSyncTimers = <Timer>[];
+  web.Document? _toggleDoc;
+  JSFunction? _keydownListener;
+  JSFunction? _ccClickListener;
 
   final Map<String, String> _cache = <String, String>{};
   final Set<String> _inFlightKeys = <String>{};
+  final Map<String, int> _failedAtMs = <String, int>{};
+  static const int _retryCooldownMs = 2000;
   List<YtCaptionCue> _cues = const <YtCaptionCue>[];
   String _activeVideoId = '';
   String _loadedTimedTextUrl = '';
@@ -87,6 +94,47 @@ class YouTubeCaptionHook {
     _loadedTimedTextUrl = '';
     _loadingTimedTextUrl = '';
     _inFlightKeys.clear();
+    _failedAtMs.clear();
+  }
+
+  bool _isInRetryCooldown(String key) {
+    final failedAt = _failedAtMs[key];
+    if (failedAt == null) return false;
+    final elapsed = DateTime.now().millisecondsSinceEpoch - failedAt;
+    if (elapsed >= _retryCooldownMs) {
+      _failedAtMs.remove(key);
+      return false;
+    }
+    return true;
+  }
+
+  void _clearPendingForKeys(web.Document document, BilinguaXConfig config, Iterable<String> keys) {
+    final keySet = keys.toSet();
+    if (keySet.isEmpty) return;
+    final container = document.querySelector(_containerSelector);
+    if (container == null) return;
+    final windows = container.querySelectorAll('.caption-window');
+    for (var i = 0; i < windows.length; i++) {
+      final win = windows.item(i);
+      if (win is! web.Element) continue;
+      final pending = win.getAttribute(_pendingAttr);
+      if (pending == null || pending.isEmpty) continue;
+      if (keySet.contains(_cacheKey(config, pending))) {
+        win.removeAttribute(_pendingAttr);
+      }
+    }
+  }
+
+  bool _isWindowHidden(web.Element win) {
+    if (win.hasAttribute('hidden') || win.getAttribute('aria-hidden') == 'true') {
+      return true;
+    }
+    if (win is web.HTMLElement) {
+      if (win.style.display == 'none' || win.style.visibility == 'hidden') {
+        return true;
+      }
+    }
+    return false;
   }
 
   void _syncVideoId(web.Document document) {
@@ -162,7 +210,7 @@ class YouTubeCaptionHook {
     node.style.opacity = '1';
   }
 
-  void _renderSubtitle(web.Element captionWindow, String translatedText) {
+  void _renderSubtitle(web.Element captionWindow, String origText, String translatedText) {
     final config = getConfig();
     var node = _findSubtitleNode(captionWindow);
     if (node == null) {
@@ -182,6 +230,7 @@ class YouTubeCaptionHook {
     }
     node.setAttribute('data-bilinguax-provider', config.provider.id);
     node.setAttribute('data-bilinguax-target', config.targetLanguage.id);
+    node.setAttribute(_renderedForAttr, origText);
     _applyMatchedCaptionStyle(captionWindow, node);
     node.textContent = translatedText;
   }
@@ -200,6 +249,88 @@ class YouTubeCaptionHook {
     return anyVideo is web.HTMLVideoElement ? anyVideo : null;
   }
 
+  void _scheduleToggleSyncBurst(web.Document document) {
+    for (final timer in _toggleSyncTimers) {
+      timer.cancel();
+    }
+    _toggleSyncTimers.clear();
+    _failedAtMs.clear();
+
+    for (final delayMs in const <int>[60, 220, 550, 1000]) {
+      _toggleSyncTimers.add(
+        Timer(Duration(milliseconds: delayMs), () {
+          if (!isContextValid()) {
+            stop();
+            return;
+          }
+          if (!getConfig().enabled) return;
+          attachAndSync(document);
+        }),
+      );
+    }
+  }
+
+  void _hookCaptionToggleListeners(web.Document document) {
+    if (_toggleDoc != null && _toggleDoc!.isSameNode(document)) return;
+    _unhookCaptionToggleListeners();
+    _toggleDoc = document;
+
+    _keydownListener = ((web.Event event) {
+      if (!isContextValid() || !getConfig().enabled) return;
+      final kb = event as web.KeyboardEvent;
+      if (kb.ctrlKey || kb.metaKey || kb.altKey) return;
+      final key = kb.key.toLowerCase();
+      if (key != 'c') return;
+      final target = kb.target;
+      if (target != null &&
+          target.isA<web.Node>() &&
+          (target as web.Node).nodeType == web.Node.ELEMENT_NODE) {
+        final el = target as web.Element;
+        final tag = el.tagName.toUpperCase();
+        if (tag == 'INPUT' ||
+            tag == 'TEXTAREA' ||
+            tag == 'SELECT' ||
+            (el.isA<web.HTMLElement>() && (el as web.HTMLElement).isContentEditable) ||
+            el.closest('[contenteditable="true"]') != null) {
+          return;
+        }
+      }
+      _scheduleToggleSyncBurst(document);
+    }).toJS;
+
+    _ccClickListener = ((web.Event event) {
+      if (!isContextValid() || !getConfig().enabled) return;
+      final target = event.target;
+      if (target != null &&
+          target.isA<web.Node>() &&
+          (target as web.Node).nodeType == web.Node.ELEMENT_NODE &&
+          (target as web.Element).closest('.ytp-subtitles-button') != null) {
+        _scheduleToggleSyncBurst(document);
+      }
+    }).toJS;
+
+    document.addEventListener('keydown', _keydownListener!, true.toJS);
+    document.addEventListener('click', _ccClickListener!, true.toJS);
+  }
+
+  void _unhookCaptionToggleListeners() {
+    for (final timer in _toggleSyncTimers) {
+      timer.cancel();
+    }
+    _toggleSyncTimers.clear();
+    if (_toggleDoc != null) {
+      if (_keydownListener != null) {
+        _toggleDoc!.removeEventListener('keydown', _keydownListener!, true.toJS);
+      }
+      if (_ccClickListener != null) {
+        _toggleDoc!.removeEventListener('click', _ccClickListener!, true.toJS);
+      }
+    }
+    _toggleDoc = null;
+    _keydownListener = null;
+    _ccClickListener = null;
+  }
+
   void _hookVideoEvents(web.Document document) {
     final video = _findVideo(document);
     if (video == null || video.getAttribute(_videoHookedAttr) == 'true') return;
@@ -209,8 +340,7 @@ class YouTubeCaptionHook {
       'timeupdate',
       ((web.Event _event) {
         if (!isContextValid() || !getConfig().enabled) return;
-        _syncVideoId(document);
-        _ensureTimedTextLoaded(document);
+        syncCaptions(document);
         _prefetchUpcomingCues(document, getConfig());
       }).toJS,
     );
@@ -218,8 +348,8 @@ class YouTubeCaptionHook {
       'seeked',
       ((web.Event _event) {
         if (!isContextValid() || !getConfig().enabled) return;
-        _syncVideoId(document);
-        _ensureTimedTextLoaded(document);
+        _failedAtMs.clear();
+        syncCaptions(document);
         _prefetchUpcomingCues(document, getConfig());
       }).toJS,
     );
@@ -441,6 +571,7 @@ class YouTubeCaptionHook {
     List<String> texts,
     int gen,
   ) async {
+    final failedKeys = <String>[];
     try {
       List<String?>? results;
       if (translateBatch != null) {
@@ -453,17 +584,40 @@ class YouTubeCaptionHook {
       }
 
       if (!isContextValid() || !getConfig().enabled || gen != _generation) return;
-      if (results == null) return;
+      if (results == null) {
+        failedKeys.addAll(keys);
+        return;
+      }
 
-      for (var i = 0; i < keys.length && i < results.length; i++) {
-        final translated = results[i];
-        if (translated == null || translated.trim().isEmpty) continue;
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      for (var i = 0; i < keys.length; i++) {
+        final translated = i < results.length ? results[i] : null;
+        if (translated == null || translated.trim().isEmpty) {
+          failedKeys.add(keys[i]);
+          _failedAtMs[keys[i]] = nowMs;
+          continue;
+        }
+        _failedAtMs.remove(keys[i]);
         _putCache(keys[i], translated.trim());
       }
       _applyCachedToActiveWindows(document, getConfig());
+    } catch (err) {
+      failedKeys.addAll(keys);
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      for (final k in keys) {
+        _failedAtMs[k] = nowMs;
+      }
+      BilinguaXLogger.warn('youtube', 'Prefetch batch error: $err');
     } finally {
       for (final k in keys) {
         _inFlightKeys.remove(k);
+      }
+      if (failedKeys.isNotEmpty) {
+        final nowMs = DateTime.now().millisecondsSinceEpoch;
+        for (final k in failedKeys) {
+          _failedAtMs.putIfAbsent(k, () => nowMs);
+        }
+        _clearPendingForKeys(document, getConfig(), failedKeys);
       }
     }
   }
@@ -475,6 +629,7 @@ class YouTubeCaptionHook {
     for (var i = 0; i < windows.length; i++) {
       final win = windows.item(i);
       if (win is! web.Element) continue;
+      if (_isWindowHidden(win)) continue;
       final captionsText = win.querySelector('.captions-text');
       if (captionsText == null) continue;
       final origText = _readCaptionText(captionsText);
@@ -483,7 +638,7 @@ class YouTubeCaptionHook {
       if (cached != null && cached.isNotEmpty) {
         win.setAttribute(_lastTextAttr, origText);
         win.removeAttribute(_pendingAttr);
-        _renderSubtitle(win, cached);
+        _renderSubtitle(win, origText, cached);
       }
     }
   }
@@ -525,7 +680,9 @@ class YouTubeCaptionHook {
   }
 
   void _attachContainerObserver(web.Document document, web.Element container) {
-    if (_observedContainer != null && _observedContainer!.isSameNode(container)) {
+    if (_observedContainer != null &&
+        _observedContainer!.isConnected &&
+        _observedContainer!.isSameNode(container)) {
       return;
     }
     _observer?.disconnect();
@@ -543,6 +700,12 @@ class YouTubeCaptionHook {
           childList: true,
           subtree: true,
           characterData: true,
+          attributes: true,
+          attributeFilter: <JSString>[
+            'style'.toJS,
+            'hidden'.toJS,
+            'aria-hidden'.toJS,
+          ].toJS,
         ),
       );
     BilinguaXLogger.info('youtube', 'Attached fast MutationObserver to $_containerSelector');
@@ -554,6 +717,7 @@ class YouTubeCaptionHook {
       return;
     }
     _syncVideoId(document);
+    _hookCaptionToggleListeners(document);
     _hookVideoEvents(document);
     _ensureTimedTextLoaded(document);
     final container = document.querySelector(_containerSelector);
@@ -572,6 +736,7 @@ class YouTubeCaptionHook {
     if (!config.enabled) return;
 
     _syncVideoId(document);
+    _hookCaptionToggleListeners(document);
     _hookVideoEvents(document);
     _ensureTimedTextLoaded(document);
 
@@ -583,6 +748,10 @@ class YouTubeCaptionHook {
     for (var i = 0; i < windows.length; i++) {
       final win = windows.item(i);
       if (win is! web.Element) continue;
+      if (_isWindowHidden(win)) {
+        _removeSubtitle(win);
+        continue;
+      }
       final captionsText = win.querySelector('.captions-text');
       if (captionsText == null) {
         _removeSubtitle(win);
@@ -595,14 +764,21 @@ class YouTubeCaptionHook {
         continue;
       }
 
+      final cacheKey = _cacheKey(config, origText);
       final lastText = win.getAttribute(_lastTextAttr) ?? '';
       final existingNode = _findSubtitleNode(win);
-      if (origText == lastText &&
-          (existingNode != null || win.getAttribute(_pendingAttr) == origText)) {
-        if (existingNode != null) {
+      final existingMatches =
+          existingNode != null && existingNode.getAttribute(_renderedForAttr) == origText;
+      final isStillPending =
+          win.getAttribute(_pendingAttr) == origText && _inFlightKeys.contains(cacheKey);
+      if (origText == lastText && (existingMatches || isStillPending)) {
+        if (existingMatches) {
           _applyMatchedCaptionStyle(win, existingNode);
         }
         continue;
+      }
+      if (win.getAttribute(_pendingAttr) == origText && !_inFlightKeys.contains(cacheKey)) {
+        win.removeAttribute(_pendingAttr);
       }
 
       final wordCount = DomFilter.countTranslatableUnits(origText);
@@ -617,12 +793,22 @@ class YouTubeCaptionHook {
       }
 
       win.setAttribute(_lastTextAttr, origText);
-      final cacheKey = _cacheKey(config, origText);
       final cached = _cache[cacheKey];
       if (cached != null && cached.isNotEmpty) {
         win.removeAttribute(_pendingAttr);
-        _renderSubtitle(win, cached);
+        _renderSubtitle(win, origText, cached);
         _prefetchUpcomingCues(document, config, currentText: origText);
+        continue;
+      }
+
+      // Drop any stale overlay from a previous cue so a failed or slow request
+      // never leaves the wrong translation displayed or blocks retries.
+      if (existingNode != null && !existingMatches) {
+        existingNode.remove();
+        win.classList.remove(expandedWindowClass);
+      }
+
+      if (_isInRetryCooldown(cacheKey)) {
         continue;
       }
 
@@ -641,32 +827,42 @@ class YouTubeCaptionHook {
         'youtube',
         'Subtitle (${wordCount}w): "${BilinguaXLogger.snippet(origText)}"',
       );
-      unawaited(_translateAndRender(win, origText, cacheKey, _generation));
+      unawaited(_translateAndRender(document, win, origText, cacheKey, _generation));
     }
   }
 
   Future<void> _translateAndRender(
+    web.Document document,
     web.Element win,
     String origText,
     String cacheKey,
     int gen,
   ) async {
     _inFlightKeys.add(cacheKey);
+    var succeeded = false;
     try {
       final translated = await translateCue(origText);
       if (!isContextValid() || !getConfig().enabled || gen != _generation) return;
 
       if (translated != null && translated.trim().isNotEmpty) {
         final cleanZh = translated.trim();
+        _failedAtMs.remove(cacheKey);
         _putCache(cacheKey, cleanZh);
-        // Only apply if this caption window still displays the same cue text.
-        if (win.isConnected && win.getAttribute(_lastTextAttr) == origText) {
-          _renderSubtitle(win, cleanZh);
-        }
+        succeeded = true;
+        // Apply to all active matching windows so a caption window replaced
+        // mid-flight (e.g. toggling C off/on rapidly) still receives the result.
+        _applyCachedToActiveWindows(document, getConfig());
+      } else {
+        _failedAtMs[cacheKey] = DateTime.now().millisecondsSinceEpoch;
       }
+    } catch (err) {
+      _failedAtMs[cacheKey] = DateTime.now().millisecondsSinceEpoch;
+      BilinguaXLogger.warn('youtube', 'Cue translation error: $err');
     } finally {
       _inFlightKeys.remove(cacheKey);
-      if (win.getAttribute(_pendingAttr) == origText) {
+      if (!succeeded) {
+        _clearPendingForKeys(document, getConfig(), <String>[cacheKey]);
+      } else if (win.getAttribute(_pendingAttr) == origText) {
         win.removeAttribute(_pendingAttr);
       }
     }
@@ -675,6 +871,7 @@ class YouTubeCaptionHook {
   int clearOverlays(web.Document document) {
     _generation += 1;
     _inFlightKeys.clear();
+    _failedAtMs.clear();
     final nodes = document.querySelectorAll('.$subtitleClass');
     final cleared = nodes.length;
     for (var i = nodes.length - 1; i >= 0; i--) {
@@ -700,5 +897,6 @@ class YouTubeCaptionHook {
     _observer?.disconnect();
     _observer = null;
     _observedContainer = null;
+    _unhookCaptionToggleListeners();
   }
 }
