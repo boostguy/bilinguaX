@@ -33,7 +33,9 @@ class MutationWatcher {
 
   bool _isOwnNode(web.Node? node) {
     if (node == null) return false;
-    final el = node is web.Element ? node : node.parentElement;
+    final el = node.nodeType == web.Node.ELEMENT_NODE
+        ? node as web.Element
+        : node.parentElement;
     if (el == null) return false;
     return el.classList.contains('bilinguax-translation') ||
         el.closest('.bilinguax-translation') != null;
@@ -61,8 +63,8 @@ class MutationWatcher {
             final item = added.item(i);
             if (!_isOwnNode(item)) {
               recordAllOwn = false;
-              if (item is web.Element) {
-                addedElements.add(item);
+              if (item != null && item.nodeType == web.Node.ELEMENT_NODE) {
+                addedElements.add(item as web.Element);
               }
             }
           }

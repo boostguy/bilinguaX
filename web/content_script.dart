@@ -143,8 +143,8 @@ void _attachShowMoreListener() {
   if (_showMoreClickListener != null) return;
   _showMoreClickListener = ((web.Event event) {
     final target = event.target;
-    if (target is! web.Element) return;
-    final btn = target.closest('[data-testid="tweet-text-show-more-link"]');
+    if (target == null || !target.isA<web.Element>()) return;
+    final btn = (target as web.Element).closest('[data-testid="tweet-text-show-more-link"]');
     if (btn == null) return;
 
     // Capture the sibling tweetText before X removes the "Show more" button.

@@ -1,3 +1,4 @@
+import 'dart:js_interop';
 import 'package:web/web.dart' as web;
 import '../models/bilinguax_config.dart';
 import 'chrome_api.dart';
@@ -291,7 +292,7 @@ class DomFilter {
           if (stripGoogleAiNoise &&
               (tag == 'BUTTON' ||
                   child.matches(_googleAiNoiseSelector) ||
-                  (child is web.HTMLElement && child.style.display == 'none'))) {
+                  (child.isA<web.HTMLElement>() && (child as web.HTMLElement).style.display == 'none'))) {
             continue;
           }
           walk(child);

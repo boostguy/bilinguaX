@@ -34,7 +34,7 @@ build: ## Compile Dart 3 bundles into dist/ and bump manifest patch version
 	tmp=$$(mktemp); \
 	sed "s/\"version\":[[:space:]]*\"$$cur\"/\"version\": \"$$next\"/" "$(MANIFEST)" > "$$tmp" && chmod 644 "$$tmp" && mv "$$tmp" "$(MANIFEST)"; \
 	cp "$(MANIFEST)" "$(DIST)/manifest.json"; \
-	cp web/popup.html web/popup.css web/content_styles.css "$(DIST)/"; \
+	cp web/popup.html web/popup.css web/content_styles.css web/yt_timedtext_bridge.js "$(DIST)/"; \
 	for s in 16 48 128; do \
 		test -f "web/icons/icon$$s.png" || { echo "Error: Missing web/icons/icon$$s.png" >&2; exit 1; }; \
 		cp "web/icons/icon$$s.png" "$(DIST)/icons/icon$$s.png"; \

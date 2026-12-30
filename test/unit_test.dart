@@ -570,6 +570,98 @@ Future<void> main() async {
     _expect(vttCues.first.text, 'Line one Line two');
   });
 
+  await _test('YouTubeCaptionCues matches rolling ASR, 3-line transitions, and overlapping durations', () {
+    final asrCues = parseYouTubeTimedText('''
+    {
+      "events": [
+        {"tStartMs": 0, "dDurationMs": 412054, "id": 1, "wpWinPosId": 1, "wsWinStyleId": 1},
+        {"tStartMs": 219, "dDurationMs": 5081, "wWinId": 1, "segs": [
+          {"utf8": "Is"}, {"utf8": " this", "tOffsetMs": 200},
+          {"utf8": " the", "tOffsetMs": 560}, {"utf8": " end", "tOffsetMs": 800},
+          {"utf8": " of", "tOffsetMs": 1121}, {"utf8": " Android", "tOffsetMs": 1401},
+          {"utf8": " emulators?", "tOffsetMs": 1800}
+        ]},
+        {"tStartMs": 3210, "dDurationMs": 2090, "wWinId": 1, "aAppend": 1, "segs": [{"utf8": "\\n"}]},
+        {"tStartMs": 3220, "dDurationMs": 5040, "wWinId": 1, "segs": [
+          {"utf8": "They"}, {"utf8": " have", "tOffsetMs": 160},
+          {"utf8": " been", "tOffsetMs": 319}, {"utf8": " so", "tOffsetMs": 879},
+          {"utf8": " much", "tOffsetMs": 1120}, {"utf8": " pain", "tOffsetMs": 1439},
+          {"utf8": " over", "tOffsetMs": 1760}, {"utf8": " the", "tOffsetMs": 1919}
+        ]},
+        {"tStartMs": 5290, "dDurationMs": 2970, "wWinId": 1, "aAppend": 1, "segs": [{"utf8": "\\n"}]},
+        {"tStartMs": 5300, "dDurationMs": 6160, "wWinId": 1, "segs": [
+          {"utf8": "past"}, {"utf8": " years", "tOffsetMs": 359},
+          {"utf8": " and", "tOffsetMs": 680}, {"utf8": " over", "tOffsetMs": 879},
+          {"utf8": " the", "tOffsetMs": 1000}, {"utf8": " past", "tOffsetMs": 1160},
+          {"utf8": " decade", "tOffsetMs": 1520}, {"utf8": " with", "tOffsetMs": 2439}
+        ]}
+      ]
+    }
+    ''');
+    _expect(asrCues.length, 3, 'newline-only append events should be ignored');
+
+    // Overlapping dDurationMs: at 5.5s, cue 1 and cue 2 are active (not cue 0).
+    _expect(findYouTubeActiveCueIndex(asrCues, 5.5), 1);
+
+    // Single streaming first line matches cue 0 by word prefix.
+    final m0 = matchYouTubeCaptionCues(
+      asrCues,
+      visualLines: ['Is this the'],
+      fullText: 'Is this the',
+      currentTime: 0.9,
+    );
+    _expectTrue(m0 != null && m0.indices.length == 1 && m0.indices.first == 0, 'prefix cue 0');
+
+    // Two-line rollup (complete top line + partial bottom line) matches [cue 0, cue 1].
+    final m01 = matchYouTubeCaptionCues(
+      asrCues,
+      visualLines: ['Is this the end of Android emulators?', 'They have been'],
+      fullText: 'Is this the end of Android emulators? They have been',
+      currentTime: 3.6,
+    );
+    _expectTrue(
+      m01 != null && m01.indices.length == 2 && m01.indices[0] == 0 && m01.indices[1] == 1,
+      '2-line rollup matches [0, 1]',
+    );
+
+    // Brief 3-line scroll-out transition caps to latest 2 cues [cue 1, cue 2].
+    final m12 = matchYouTubeCaptionCues(
+      asrCues,
+      visualLines: [
+        'Is this the end of Android emulators?',
+        'They have been so much pain over the',
+        'past',
+      ],
+      fullText: 'Is this the end of Android emulators? They have been so much pain over the past',
+      currentTime: 5.32,
+    );
+    _expectTrue(
+      m12 != null && m12.indices.length == 2 && m12.indices[0] == 1 && m12.indices[1] == 2,
+      '3-line transition caps to [1, 2]',
+    );
+
+    // Narrow-player line wrap merges adjacent visual lines back into a single cue.
+    final wrapped = matchYouTubeCaptionCues(
+      asrCues,
+      visualLines: ['They have been so much', 'pain over the'],
+      fullText: 'They have been so much pain over the',
+      currentTime: 5.2,
+    );
+    _expectTrue(
+      wrapped != null && wrapped.indices.length == 1 && wrapped.indices.first == 1,
+      'wrapped lines resolve to cue 1',
+    );
+
+    // Unrecognized track text returns null so caller falls back safely.
+    final mismatch = matchYouTubeCaptionCues(
+      asrCues,
+      visualLines: ['Completely different caption track'],
+      fullText: 'Completely different caption track',
+      currentTime: 3.6,
+    );
+    _expect(mismatch, null, 'unmatched caption text must return null');
+  });
+
   print('Unit tests finished: $_passed passed, $_failed failed.');
   if (_failed > 0) {
     throw StateError('$_failed unit test(s) failed.');
