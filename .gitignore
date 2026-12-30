@@ -1,5 +1,6 @@
 # Dart & Chrome Extension artifacts
 .dart_tool/
+pubspec.lock
 dist/
 build/
 keys/*.pem
@@ -14,8 +15,6 @@ keys/*.pem
 *.log
 .playwright-cli/
 node_modules/
-build/
-dist/
 coverage/
 .env*
 !.env.example
