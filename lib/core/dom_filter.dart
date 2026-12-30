@@ -1,8 +1,10 @@
 import 'package:web/web.dart' as web;
 import '../models/bilinguax_config.dart';
+import 'chrome_api.dart';
 import 'logger.dart';
+import 'text_analyzer.dart';
 
-enum TargetSite { x, youtube, general }
+export 'text_analyzer.dart' show TargetSite;
 
 class FilterVerdict {
   const FilterVerdict({
@@ -100,11 +102,6 @@ class DomFilter {
       '[data-skip-highlighting="true"], [style*="display:none"], '
       '[style*="display: none"]';
 
-  static final RegExp _googleHostPattern = RegExp(
-    r'(?:^|\.)google\.(?:com|[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2})$',
-    caseSensitive: false,
-  );
-
   static const List<String> _xPostSelectors = [
     '[data-testid="tweetText"]',
     'div.letterforms-chirp[dir="auto"]',
@@ -200,60 +197,6 @@ class DomFilter {
     '#content-text',
   ];
 
-  static final RegExp _urlPattern = RegExp(r'https?://\S+', caseSensitive: false);
-  static final RegExp _handleOrTagPattern = RegExp(r'(^|\s)[@#][\w_]+');
-  static final RegExp _numericTokenPattern = RegExp(r'\b\d+(?:[.,]\d+)?[A-Za-z]*\b');
-  static final RegExp _hanPattern = RegExp(r'[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]');
-  static final RegExp _kanaPattern = RegExp(r'[\u3040-\u309f\u30a0-\u30ff]');
-  static final RegExp _hangulPattern = RegExp(r'[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]');
-  static final RegExp _arabicPattern = RegExp(r'[\u0600-\u06ff]');
-  static final RegExp _devanagariPattern = RegExp(r'[\u0900-\u097f]');
-  static final RegExp _thaiPattern = RegExp(r'[\u0e00-\u0e7f]');
-  static final RegExp _letterPattern = RegExp(r'\p{L}', unicode: true);
-  static final RegExp _spacedWordPattern = RegExp(
-    r"[\p{L}]+(?:['’][\p{L}]+)*",
-    unicode: true,
-  );
-  static final RegExp _unspacedStripPattern = RegExp(
-    r'[\u3040-\u309f\u30a0-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u0e00-\u0e7f]',
-  );
-
-  static TargetSite detectSite(String hostname) {
-    final host = hostname.toLowerCase();
-    if (host == 'x.com' ||
-        host.endsWith('.x.com') ||
-        host == 'twitter.com' ||
-        host.endsWith('.twitter.com')) {
-      return TargetSite.x;
-    }
-    if (host == 'youtube.com' || host.endsWith('.youtube.com')) {
-      return TargetSite.youtube;
-    }
-    return TargetSite.general;
-  }
-
-  static bool isXTrendingPath(String pathname) {
-    final path = pathname.toLowerCase();
-    return path == '/i/trending' || path.startsWith('/i/trending/');
-  }
-
-  static bool isXNotificationsPath(String pathname) {
-    final path = pathname.toLowerCase();
-    return path == '/notifications' || path == '/notifications/';
-  }
-
-  static bool isXGrokPath(String pathname) {
-    final path = pathname.toLowerCase();
-    return path == '/i/grok' || path.startsWith('/i/grok/');
-  }
-
-  static bool isGoogleSearchPage(String hostname, String pathname) {
-    final host = hostname.toLowerCase();
-    final path = pathname.toLowerCase();
-    return _googleHostPattern.hasMatch(host) &&
-        (path == '/search' || path.startsWith('/search/'));
-  }
-
   static final RegExp _gitHubRepoRootPattern = RegExp(r'^/[^/]+/[^/]+/?$');
   static final RegExp _gitHubTreePattern = RegExp(r'^/[^/]+/[^/]+/tree(?:/|$)');
 
@@ -264,6 +207,28 @@ class DomFilter {
       'tr.react-directory-row, .react-directory-row, '
       'table[aria-labelledby="folders-and-files"], '
       '#repos-file-tree, [data-testid="repos-file-tree"], [role="tree"]';
+
+  // Delegated pure-Dart helpers from TextAnalyzer for backwards compatibility.
+  static TargetSite detectSite(String hostname) => TextAnalyzer.detectSite(hostname);
+  static bool isXTrendingPath(String pathname) => TextAnalyzer.isXTrendingPath(pathname);
+  static bool isXNotificationsPath(String pathname) => TextAnalyzer.isXNotificationsPath(pathname);
+  static bool isXGrokPath(String pathname) => TextAnalyzer.isXGrokPath(pathname);
+  static bool isGoogleSearchPage(String hostname, String pathname) =>
+      TextAnalyzer.isGoogleSearchPage(hostname, pathname);
+  static bool isExcludedPage(String hostname, String pathname) =>
+      TextAnalyzer.isExcludedPage(hostname, pathname);
+  static List<String> splitParagraphs(String rawText) => TextAnalyzer.splitParagraphs(rawText);
+  static bool isLinkOnlyParagraph(String rawText) => TextAnalyzer.isLinkOnlyParagraph(rawText);
+  static int countTranslatableUnits(String rawText, {String langHint = ''}) =>
+      TextAnalyzer.countTranslatableUnits(rawText, langHint: langHint);
+  static bool isAlreadyChinese(String rawText, {String langHint = ''}) =>
+      TextAnalyzer.isAlreadyChinese(rawText, langHint: langHint);
+  static bool isAlreadyTargetLanguage(
+    String rawText,
+    TargetLanguage target, {
+    String langHint = '',
+  }) =>
+      TextAnalyzer.isAlreadyTargetLanguage(rawText, target, langHint: langHint);
 
   static bool isGitHubRepoTreePage(
     String hostname,
@@ -282,52 +247,9 @@ class DomFilter {
     return document.querySelector('tr.react-directory-row') != null;
   }
 
-  static bool isExcludedPage(String hostname, String pathname) {
-    return detectSite(hostname) == TargetSite.x && isXNotificationsPath(pathname);
-  }
-
-  static String _cleanForCounting(String rawText) {
-    return rawText
-        .replaceAll(_urlPattern, ' ')
-        .replaceAll(_handleOrTagPattern, ' ')
-        .replaceAll(_numericTokenPattern, ' ')
-        .trim();
-  }
-
-  static final RegExp _blankLineSplitPattern = RegExp(r'\n[ \t\u00a0]*\n+');
-  static final RegExp _urlOrDomainTokenPattern = RegExp(
-    r'^(?:https?://\S+|(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/\S*)?…?|[\u2026.,;:!?]+)$',
-    caseSensitive: false,
-  );
-
-  /// Splits multi-paragraph posts separated by blank lines into clean paragraphs.
-  static List<String> splitParagraphs(String rawText) {
-    return rawText
-        .replaceAll('\r\n', '\n')
-        .replaceAll('\r', '\n')
-        .split(_blankLineSplitPattern)
-        .map((part) => part.trim())
-        .where((part) => part.isNotEmpty)
-        .toList();
-  }
-
-  /// Returns true when a paragraph contains only URLs or bare domain links
-  /// (such as Community Note source citations).
-  static bool isLinkOnlyParagraph(String rawText) {
-    final tokens = rawText
-        .split(RegExp(r'\s+'))
-        .map((t) => t.trim())
-        .where((t) => t.isNotEmpty)
-        .toList();
-    if (tokens.isEmpty) return true;
-    return tokens.every(_urlOrDomainTokenPattern.hasMatch);
-  }
-
   /// Reads element text while omitting `<script>`, `<style>`, `<noscript>`,
   /// `<template>`, `<svg>`, hidden nodes, inline `<button>` labels (e.g. X "Show more"),
-  /// Grok citation pill links (`a[role="button"]`, `a[data-base-ui-click-trigger]`),
-  /// and Google AI Overview / AI Mode highlight markers and citation pills
-  /// so code and UI badges are never sent to translation APIs.
+  /// Grok citation pill links, and Google AI Overview highlight markers/citation pills.
   static String readCleanText(web.Element element) {
     final stripNonContent = element.querySelector(_nonContentSelector) != null;
     final stripButtons = isXPostNode(element) && element.querySelector('button') != null;
@@ -381,122 +303,6 @@ class DomFilter {
     return stripGoogleAiNoise ? result.replaceAll(RegExp(r'\s+'), ' ') : result;
   }
 
-  /// Counts meaningful translatable word units across English, Spanish, French,
-  /// Hebrew, Arabic, Cyrillic, Korean, Japanese, and Thai scripts.
-  /// Unspaced scripts (Japanese Kana/Kanji, Thai) use ~2 chars per word unit.
-  static int countTranslatableUnits(String rawText, {String langHint = ''}) {
-    final cleaned = _cleanForCounting(rawText);
-    if (cleaned.isEmpty) return 0;
-
-    final lang = langHint.toLowerCase();
-    final kanaCount = _kanaPattern.allMatches(cleaned).length;
-    final hanCount = _hanPattern.allMatches(cleaned).length;
-    final thaiCount = _thaiPattern.allMatches(cleaned).length;
-    final isJapanese = kanaCount > 0 || lang.startsWith('ja');
-
-    final unspacedChars = (isJapanese ? kanaCount + hanCount : 0) + thaiCount;
-    final remainder = unspacedChars > 0
-        ? cleaned.replaceAll(_unspacedStripPattern, ' ')
-        : cleaned;
-
-    final spacedWords = _spacedWordPattern.allMatches(remainder).length;
-    final unspacedUnits = unspacedChars > 0 ? (unspacedChars / 2.0).ceil() : 0;
-
-    return spacedWords + unspacedUnits;
-  }
-
-  /// Returns true when the text is already Chinese (skipping re-translation).
-  /// Japanese text (significant Kana or `lang="ja"` with Kana) and Korean
-  /// text (significant Hangul or `lang="ko"` with Hangul) are NOT treated as Chinese.
-  /// Handles Chinese X posts containing emojis, punctuation, English terms,
-  /// stray Korean/Japanese mentions (e.g. `#조희대`, `の`), or mis-tagged `lang`.
-  static bool isAlreadyChinese(String rawText, {String langHint = ''}) {
-    final lang = langHint.toLowerCase();
-    final cleaned = _cleanForCounting(rawText).replaceAll(RegExp(r'\s+'), '');
-    if (cleaned.isEmpty) return false;
-
-    final hanCount = _hanPattern.allMatches(cleaned).length;
-    if (hanCount == 0) return false;
-
-    final kanaCount = _kanaPattern.allMatches(cleaned).length;
-    final hangulCount = _hangulPattern.allMatches(cleaned).length;
-
-    // Only honor ja/ko lang hints when the text actually contains Kana/Hangul,
-    // because X occasionally mis-tags pure Chinese posts as ja or ko.
-    if (lang.startsWith('ja') && kanaCount > 0) return false;
-    if (lang.startsWith('ko') && hangulCount > 0) return false;
-
-    // Reject texts that are genuinely Japanese or Korean (not merely Chinese
-    // quoting a stray name, particle, or hashtag).
-    if (kanaCount >= 2 && kanaCount / (kanaCount + hanCount) >= 0.12) {
-      return false;
-    }
-    if (hangulCount >= 2 && hangulCount / (hangulCount + hanCount) >= 0.15) {
-      return false;
-    }
-
-    // Honor explicit zh lang hint when Han text is present and the text is not
-    // Kana/Hangul-dominant (while still allowing all-English paragraphs in
-    // mixed multi-paragraph posts to be translated).
-    if (lang.startsWith('zh') && hanCount >= 2) {
-      return true;
-    }
-
-    // Measure Han share against actual Unicode letters so emojis, ZWJ
-    // sequences, and punctuation cannot artificially lower the ratio.
-    final letterCount = _letterPattern.allMatches(cleaned).length;
-    if (letterCount == 0) return false;
-    return hanCount / letterCount >= 0.25;
-  }
-
-  /// Returns true when [rawText] already matches the selected [target] language.
-  static bool isAlreadyTargetLanguage(
-    String rawText,
-    TargetLanguage target, {
-    String langHint = '',
-  }) {
-    final lang = langHint.toLowerCase();
-    switch (target) {
-      case TargetLanguage.zhCN:
-      case TargetLanguage.zhTW:
-        return isAlreadyChinese(rawText, langHint: langHint);
-      case TargetLanguage.ja:
-        if (lang.startsWith('ja')) return true;
-        if (_hangulPattern.hasMatch(rawText)) return false;
-        final compact = _cleanForCounting(rawText).replaceAll(RegExp(r'\s+'), '');
-        if (compact.isEmpty) return false;
-        final kanaCount = _kanaPattern.allMatches(compact).length;
-        final hanCount = _hanPattern.allMatches(compact).length;
-        return kanaCount >= 2 && (kanaCount + hanCount) / compact.length >= 0.20;
-      case TargetLanguage.ko:
-        if (lang.startsWith('ko')) return true;
-        final compact = _cleanForCounting(rawText).replaceAll(RegExp(r'\s+'), '');
-        if (compact.isEmpty) return false;
-        final hangulCount = _hangulPattern.allMatches(compact).length;
-        return hangulCount / compact.length >= 0.25;
-      case TargetLanguage.es:
-        return lang.startsWith('es');
-      case TargetLanguage.fr:
-        return lang.startsWith('fr');
-      case TargetLanguage.de:
-        return lang.startsWith('de');
-      case TargetLanguage.pt:
-        return lang.startsWith('pt');
-      case TargetLanguage.ar:
-        if (lang.startsWith('ar')) return true;
-        final compact = _cleanForCounting(rawText).replaceAll(RegExp(r'\s+'), '');
-        if (compact.isEmpty) return false;
-        final arabicCount = _arabicPattern.allMatches(compact).length;
-        return arabicCount / compact.length >= 0.25;
-      case TargetLanguage.hi:
-        if (lang.startsWith('hi')) return true;
-        final compact = _cleanForCounting(rawText).replaceAll(RegExp(r'\s+'), '');
-        if (compact.isEmpty) return false;
-        final devanagariCount = _devanagariPattern.allMatches(compact).length;
-        return devanagariCount / compact.length >= 0.25;
-    }
-  }
-
   static bool isSubtitleNode(web.Element element) {
     return element.matches('.ytp-caption-segment') ||
         element.matches('.captions-text > span') ||
@@ -542,13 +348,27 @@ class DomFilter {
     return !embedded.isSameNode(articleView) && articleView.contains(embedded);
   }
 
-  static bool _shouldSkipXPostCandidate(web.Element element) {
-    return element.closest('[data-testid="twitterArticleReadView"]') != null;
+  static bool _shouldSkipXPostCandidate(web.Element element, JsSet seen) {
+    if (element.classList.contains(translationClass) ||
+        element.closest('.$translationClass') != null) {
+      return true;
+    }
+    if (element.closest('[data-testid="twitterArticleReadView"]') != null) {
+      return true;
+    }
+    if (element.getAttribute(processedAttr) != 'true' && _isVisiblyHidden(element)) {
+      return true;
+    }
+    if (_hasAncestorInSet(seen, element)) {
+      return true;
+    }
+    return false;
   }
 
   static bool _shouldSkipXArticleCandidate(
     web.Element element,
     List<web.Element> existing,
+    JsSet seen,
   ) {
     if (element.closest(_xArticleExcludedAncestor) != null) return true;
     if (element.closest(_nonContentAncestorSelector) != null) return true;
@@ -568,7 +388,7 @@ class DomFilter {
         null) {
       return true;
     }
-    if (_hasAncestorIn(existing, element) || _hasDescendantIn(existing, element)) {
+    if (_hasAncestorInSet(seen, element) || _hasDescendantIn(existing, element)) {
       return true;
     }
     return false;
@@ -577,11 +397,11 @@ class DomFilter {
   static bool _shouldSkipXTrendingCandidate(
     web.Element element,
     List<web.Element> existing,
+    JsSet seen,
   ) {
     if (element.closest(_xTrendingExcludedAncestor) != null) return true;
     if (element.closest(_nonContentAncestorSelector) != null) return true;
     if (_isVisiblyHidden(element)) return true;
-    // Skip timestamp ("Last updated ... ago") and small caption/disclaimer rows (e.g. Grok summary notice).
     if (element.querySelector('time') != null) return true;
     if (element.classList.contains('r-n6v787')) return true;
     if (element.tagName.toUpperCase() == 'DIV') {
@@ -591,7 +411,7 @@ class DomFilter {
     } else if (element.querySelector('p, h1, h2, h3, ul, ol, article, section') != null) {
       return true;
     }
-    if (_hasAncestorIn(existing, element) || _hasDescendantIn(existing, element)) {
+    if (_hasAncestorInSet(seen, element) || _hasDescendantIn(existing, element)) {
       return true;
     }
     return false;
@@ -627,6 +447,7 @@ class DomFilter {
     BilinguaXConfig config,
   ) {
     final results = <web.Element>[];
+    final seen = JsSet();
 
     if (site == TargetSite.x) {
       final pathname = document.location?.pathname ?? '';
@@ -635,14 +456,21 @@ class DomFilter {
         return results;
       }
       for (final selector in _xPostSelectors) {
-        _collect(document, selector, results, skip: _shouldSkipXPostCandidate);
+        _collect(
+          document,
+          selector,
+          results,
+          seen,
+          skip: (el) => _shouldSkipXPostCandidate(el, seen),
+        );
       }
       for (final selector in _xArticleSelectors) {
         _collect(
           document,
           selector,
           results,
-          skip: (el) => _shouldSkipXArticleCandidate(el, results),
+          seen,
+          skip: (el) => _shouldSkipXArticleCandidate(el, results, seen),
         );
       }
       if (isXTrendingPath(pathname)) {
@@ -651,21 +479,27 @@ class DomFilter {
             document,
             selector,
             results,
-            skip: (el) => _shouldSkipXTrendingCandidate(el, results),
+            seen,
+            skip: (el) => _shouldSkipXTrendingCandidate(el, results, seen),
           );
         }
       }
       if (isXGrokPath(pathname)) {
         for (final selector in _xGrokSelectors) {
-          _collect(document, selector, results, skip: _shouldSkipXGrokCandidate);
+          _collect(
+            document,
+            selector,
+            results,
+            seen,
+            skip: _shouldSkipXGrokCandidate,
+          );
         }
       }
       for (final selector in _xSubtitleSelectors) {
-        _collect(document, selector, results);
+        _collect(document, selector, results, seen);
       }
 
       if (results.isEmpty) {
-        // Log quick DOM structure snapshot to diagnose X markup changes.
         final articles = document.querySelectorAll('article').length;
         final tweetArticles = document.querySelectorAll('article[data-testid="tweet"]').length;
         final tweetTexts = document.querySelectorAll('[data-testid="tweetText"]').length;
@@ -685,15 +519,13 @@ class DomFilter {
     }
 
     if (site == TargetSite.youtube) {
-      // Live captions are handled directly by YouTubeCaptionHook.
       for (final selector in _youtubeBodySelectors) {
-        _collect(document, selector, results);
+        _collect(document, selector, results, seen);
       }
       BilinguaXLogger.info('collect', 'YouTube body candidates collected: ${results.length}');
       return results;
     }
 
-    // Google Search: target only result titles, snippets, and rich answers.
     final hostname = document.location?.hostname ?? '';
     final pathname = document.location?.pathname ?? '';
     if (isGoogleSearchPage(hostname, pathname)) {
@@ -702,6 +534,7 @@ class DomFilter {
           document,
           selector,
           results,
+          seen,
           skip: (el) =>
               el.closest(_googleSearchExcludedAncestor) != null ||
               el.closest(_nonContentAncestorSelector) != null ||
@@ -710,7 +543,7 @@ class DomFilter {
               (el.matches('[data-sncf]') &&
                   el.querySelector('.VwiC3b, h3, .hgKElc, .ILfuVd') != null) ||
               (el.matches('.IsZvec') && el.querySelector('.VwiC3b') != null) ||
-              _hasAncestorIn(results, el) ||
+              _hasAncestorInSet(seen, el) ||
               _hasDescendantIn(results, el),
         );
       }
@@ -721,7 +554,6 @@ class DomFilter {
       return results;
     }
 
-    // GitHub repo root / tree pages: translate only README prose, never file tree or commits.
     if (isGitHubRepoTreePage(hostname, pathname, document)) {
       final readmes = document.querySelectorAll(_gitHubReadmeContainerSelector);
       for (var i = 0; i < readmes.length; i++) {
@@ -731,6 +563,7 @@ class DomFilter {
         for (var j = 0; j < nodes.length; j++) {
           final el = nodes.item(j);
           if (el is! web.Element) continue;
+          if (seen.has(el)) continue;
           if (el.closest(_nonContentAncestorSelector) != null ||
               el.closest(_uiContainerSelector) != null ||
               el.closest('.highlight, .snippet-clipboard-content') != null ||
@@ -741,9 +574,8 @@ class DomFilter {
               el.querySelector('p, ul, ol, pre, blockquote') != null) {
             continue;
           }
-          if (!_containsNode(results, el) &&
-              !_hasAncestorIn(results, el) &&
-              !_hasDescendantIn(results, el)) {
+          if (!_hasAncestorInSet(seen, el) && !_hasDescendantIn(results, el)) {
+            seen.add(el);
             results.add(el);
           }
         }
@@ -755,7 +587,6 @@ class DomFilter {
       return results;
     }
 
-    // General web pages: restrict strictly to main body containers.
     final containers = document.querySelectorAll(_mainContainerSelector);
     BilinguaXLogger.info(
       'collect',
@@ -768,6 +599,11 @@ class DomFilter {
       for (var j = 0; j < nodes.length; j++) {
         final el = nodes.item(j);
         if (el is! web.Element) continue;
+        if (seen.has(el)) continue;
+        if (el.classList.contains(translationClass) ||
+            el.closest('.$translationClass') != null) {
+          continue;
+        }
         if (el.closest(_nonContentAncestorSelector) != null ||
             el.closest(_uiContainerSelector) != null ||
             el.closest(_gitHubFileTreeAncestorSelector) != null ||
@@ -782,40 +618,68 @@ class DomFilter {
                 null) {
           continue;
         }
-        if (!_containsNode(results, el) && !_hasAncestorIn(results, el)) {
+        if (!_hasAncestorInSet(seen, el)) {
+          seen.add(el);
           results.add(el);
         }
       }
     }
-    BilinguaXLogger.info('collect', 'General page total unique candidates collected: ${results.length}');
+    BilinguaXLogger.info(
+      'collect',
+      'General page total unique candidates collected: ${results.length}',
+    );
 
     return results;
   }
 
+  /// Fast visibility check that avoids O(depth) `getComputedStyle` ancestor walks:
+  /// checks hidden attributes, layout boxes (`getClientRects`), screen-reader-only
+  /// (`sr-only` / 1x1 clipped) boxes, and computed visibility/clipping on the target.
   static bool _isVisiblyHidden(web.Element element) {
     if (element.hasAttribute('hidden') || element.getAttribute('aria-hidden') == 'true') {
       return true;
     }
-    web.Element? current = element;
-    while (current != null) {
-      if (current.hasAttribute('hidden') || current.getAttribute('aria-hidden') == 'true') {
+    if (element.closest('[hidden], [aria-hidden="true"]') != null) {
+      return true;
+    }
+    if (element is web.HTMLElement) {
+      if (element.style.display == 'none' || element.style.visibility == 'hidden') {
         return true;
       }
-      if (current is web.HTMLElement) {
-        final style = web.window.getComputedStyle(current);
-        if (style.display == 'none') return true;
-        if (current.isSameNode(element) && style.visibility == 'hidden') return true;
+      // Elements inside any `display: none` ancestor produce 0 client rects.
+      if (element.getClientRects().length == 0) {
+        return true;
       }
-      current = current.parentElement;
+      // Skip 1x1 / 0x0 screen-reader-only elements (e.g. X's sr-only <h1> inside
+      // <section role="region"> on /i/trending pages).
+      final rect = element.getBoundingClientRect();
+      if (rect.width <= 2.0 && rect.height <= 2.0) {
+        return true;
+      }
+      final style = web.window.getComputedStyle(element);
+      if (style.display == 'none' ||
+          style.visibility == 'hidden' ||
+          style.opacity == '0') {
+        return true;
+      }
+      final clip = style.clip.replaceAll(' ', '');
+      if (clip == 'rect(0px,0px,0px,0px)' || clip == 'rect(1px,1px,1px,1px)') {
+        return true;
+      }
+      final clipPath = style.clipPath.replaceAll(' ', '');
+      if (clipPath.contains('inset(50%)') || clipPath.contains('inset(100%)')) {
+        return true;
+      }
     }
     return false;
   }
 
-  static bool _hasAncestorIn(List<web.Element> list, web.Element candidate) {
-    for (final existing in list) {
-      if (!existing.isSameNode(candidate) && existing.contains(candidate)) {
-        return true;
-      }
+  /// O(depth) ancestor membership check using native JS `Set`.
+  static bool _hasAncestorInSet(JsSet seen, web.Element candidate) {
+    var parent = candidate.parentElement;
+    while (parent != null) {
+      if (seen.has(parent)) return true;
+      parent = parent.parentElement;
     }
     return false;
   }
@@ -829,17 +693,11 @@ class DomFilter {
     return false;
   }
 
-  static bool _containsNode(List<web.Element> list, web.Element candidate) {
-    for (final existing in list) {
-      if (existing.isSameNode(candidate)) return true;
-    }
-    return false;
-  }
-
   static void _collect(
     web.Document document,
     String selector,
-    List<web.Element> out, {
+    List<web.Element> out,
+    JsSet seen, {
     bool Function(web.Element element)? skip,
   }) {
     final list = document.querySelectorAll(selector);
@@ -847,8 +705,9 @@ class DomFilter {
     for (var i = 0; i < list.length; i++) {
       final node = list.item(i);
       if (node is web.Element &&
-          (skip == null || !skip(node)) &&
-          !_containsNode(out, node)) {
+          !seen.has(node) &&
+          (skip == null || !skip(node))) {
+        seen.add(node);
         out.add(node);
         added += 1;
       }
@@ -908,7 +767,6 @@ class DomFilter {
           reason: 'Excluded UI tag <${element.tagName.toLowerCase()}>',
         );
       }
-      // X posts/comments (quoted tweets) and live captions can live inside clickable wrappers.
       if (!xPost && !subtitle && element.closest(_uiContainerSelector) != null) {
         return FilterVerdict(
           shouldTranslate: false,

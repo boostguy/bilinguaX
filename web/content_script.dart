@@ -1,8 +1,13 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:js_interop';
+import 'package:bilinguax/core/chrome_api.dart';
 import 'package:bilinguax/core/dom_filter.dart';
 import 'package:bilinguax/core/logger.dart';
+import 'package:bilinguax/core/scroll_stabilizer.dart';
 import 'package:bilinguax/core/system_locale.dart';
+import 'package:bilinguax/core/text_analyzer.dart';
+import 'package:bilinguax/core/translation_renderer.dart';
 import 'package:bilinguax/models/bilinguax_config.dart';
 import 'package:bilinguax/observers/mutation_watcher.dart';
 import 'package:bilinguax/services/translator.dart';
@@ -10,27 +15,20 @@ import 'package:bilinguax/services/video_caption_hook.dart';
 import 'package:bilinguax/services/youtube_caption_hook.dart';
 import 'package:web/web.dart' as web;
 
-@JS('chrome.runtime.id')
-external String? get _runtimeId;
-
-@JS('chrome.runtime.sendMessage')
-external JSPromise<JSAny?> _sendMessage(JSAny? payload);
-
-@JS('chrome.storage.sync.get')
-external JSPromise<JSObject?> _storageGet(JSAny? defaults);
-
-@JS('chrome.runtime.onMessage.addListener')
-external void _onMessage(JSFunction listener);
-
-const String _hiddenOrigAttr = 'data-bilinguax-hidden-orig';
-const String _prevDisplayAttr = 'data-bilinguax-prev-display';
-const String _origSigAttr = 'data-bilinguax-orig-sig';
-
 BilinguaXConfig _config = const BilinguaXConfig();
 DomainPolicy _sitePolicy = DomainPolicy.manual;
 late final MutationWatcher _watcher;
+late final ScrollStabilizer _stabilizer;
 late final VideoCaptionHook _captionHook;
 late final YouTubeCaptionHook _ytCaptionHook;
+
+const int _pageCacheMaxEntries = 1200;
+const int _injectedOnceMaxEntries = 800;
+const int _maxNetworkPostsPerScan = 10;
+final LinkedHashMap<String, String> _pageCache = LinkedHashMap<String, String>();
+final LinkedHashSet<String> _injectedOnceSigs = LinkedHashSet<String>();
+JSFunction? _showMoreClickListener;
+
 class _BatchResult {
   final List<String?>? translations;
   final String? error;
@@ -52,6 +50,22 @@ class _ScanResult {
   });
 }
 
+class _QueuedCandidate {
+  const _QueuedCandidate({
+    required this.element,
+    required this.isSubtitle,
+    required this.paragraphs,
+    required this.batchIndices,
+    required this.cachedSlice,
+  });
+
+  final web.Element element;
+  final bool isSubtitle;
+  final List<String> paragraphs;
+  final List<int> batchIndices;
+  final List<String?> cachedSlice;
+}
+
 bool _isScanning = false;
 bool _rescanPending = false;
 Future<_ScanResult>? _activeScanFuture;
@@ -63,15 +77,128 @@ bool _isTranslated = false;
 bool _manualActive = false;
 bool _contextInvalidated = false;
 
+String _pageCacheKey(TranslateProvider provider, TargetLanguage target, String text) {
+  return '${provider.id}::${target.id}::$text';
+}
+
+String? _readPageCache(TranslateProvider provider, TargetLanguage target, String text) {
+  final key = _pageCacheKey(provider, target, text);
+  final value = _pageCache.remove(key);
+  if (value != null) {
+    _pageCache[key] = value;
+  }
+  return value;
+}
+
+void _writePageCache(
+  TranslateProvider provider,
+  TargetLanguage target,
+  String text,
+  String translation,
+) {
+  final key = _pageCacheKey(provider, target, text);
+  _pageCache.remove(key);
+  _pageCache[key] = translation;
+  while (_pageCache.length > _pageCacheMaxEntries) {
+    _pageCache.remove(_pageCache.keys.first);
+  }
+}
+
+String _injectedOnceKey(
+  TranslateProvider provider,
+  TargetLanguage target,
+  String origSig,
+) =>
+    '${provider.id}::${target.id}::$origSig';
+
+void _markInjectedOnce(
+  TranslateProvider provider,
+  TargetLanguage target,
+  String origSig,
+) {
+  if (origSig.isEmpty) return;
+  final key = _injectedOnceKey(provider, target, origSig);
+  _injectedOnceSigs.remove(key);
+  _injectedOnceSigs.add(key);
+  while (_injectedOnceSigs.length > _injectedOnceMaxEntries) {
+    _injectedOnceSigs.remove(_injectedOnceSigs.first);
+  }
+}
+
+bool _wasInjectedOnce(
+  TranslateProvider provider,
+  TargetLanguage target,
+  String origSig,
+) {
+  if (origSig.isEmpty) return false;
+  final key = _injectedOnceKey(provider, target, origSig);
+  if (!_injectedOnceSigs.contains(key)) return false;
+  // Refresh LRU order
+  _injectedOnceSigs.remove(key);
+  _injectedOnceSigs.add(key);
+  return true;
+}
+
+void _attachShowMoreListener() {
+  if (_showMoreClickListener != null) return;
+  _showMoreClickListener = ((web.Event event) {
+    final target = event.target;
+    if (target is! web.Element) return;
+    final btn = target.closest('[data-testid="tweet-text-show-more-link"]');
+    if (btn == null) return;
+
+    // Capture the sibling tweetText before X removes the "Show more" button.
+    final tweetText = btn.parentElement?.querySelector('[data-testid="tweetText"]') ??
+        btn.closest('article[data-testid="tweet"]')?.querySelector('[data-testid="tweetText"]');
+
+    // Reveal hidden original node (or clear stale truncated translation) right
+    // after X handles the click so expanded text is immediately visible even
+    // before re-translation completes.
+    Timer(const Duration(milliseconds: 50), () {
+      if (tweetText == null || !tweetText.isConnected) return;
+      final isHidden = tweetText.getAttribute(TranslationRenderer.hiddenOrigAttr) == 'true';
+      final prevSig = tweetText.getAttribute(TranslationRenderer.origSigAttr);
+      final curSig = TextAnalyzer.textSignature(DomFilter.readCleanText(tweetText));
+      if ((isHidden && !btn.isConnected) ||
+          (prevSig != null && prevSig.isNotEmpty && prevSig != curSig)) {
+        TranslationRenderer.resetElementTranslation(tweetText);
+      }
+    });
+
+    Timer(const Duration(milliseconds: 140), () {
+      if (_isExtensionContextValid() && _shouldAutoTranslate()) {
+        unawaited(_scanPage(trigger: 'showMore'));
+      }
+    });
+  }).toJS;
+  web.document.addEventListener(
+    'click',
+    _showMoreClickListener!,
+    web.AddEventListenerOptions(passive: true),
+  );
+}
+
+void _detachShowMoreListener() {
+  if (_showMoreClickListener == null) return;
+  web.document.removeEventListener('click', _showMoreClickListener!);
+  _showMoreClickListener = null;
+}
+
 void _stopWatchers() {
   _watcher.stop();
+  _stabilizer.stop();
   _ytCaptionHook.stop();
+  _detachShowMoreListener();
 }
 
 void _startWatchers() {
   final body = web.document.body;
   if (body != null) {
     _watcher.start(body);
+  }
+  _stabilizer.start();
+  if (DomFilter.detectSite(web.window.location.hostname) == TargetSite.x) {
+    _attachShowMoreListener();
   }
 }
 
@@ -91,15 +218,7 @@ bool _shouldAutoTranslate() {
 
 bool _isExtensionContextValid() {
   if (_contextInvalidated) return false;
-  try {
-    return _runtimeId != null && _runtimeId!.isNotEmpty;
-  } catch (_) {
-    return false;
-  }
-}
-
-bool _isInvalidatedError(Object err) {
-  return err.toString().toLowerCase().contains('extension context invalidated');
+  return ChromeApi.isContextValid();
 }
 
 void _handleContextInvalidated([Object? err]) {
@@ -121,13 +240,12 @@ Future<BilinguaXConfig> _loadConfig() async {
     return BilinguaXConfig(targetLanguage: osDefault);
   }
   try {
-    final result = await _storageGet(BilinguaXConfig.storageKeys.jsify()).toDart;
-    final raw = result?.dartify();
-    if (raw is Map) {
+    final raw = await ChromeApi.syncStorageGet(BilinguaXConfig.storageKeys);
+    if (raw != null) {
       return BilinguaXConfig.fromMap(raw, defaultTargetLanguage: osDefault);
     }
   } catch (err) {
-    if (_isInvalidatedError(err)) {
+    if (ChromeApi.isInvalidatedError(err)) {
       _handleContextInvalidated(err);
     } else {
       BilinguaXLogger.warn('content', 'Storage unavailable, using defaults: $err');
@@ -147,26 +265,28 @@ Future<_BatchResult> _requestBatchTranslationResult(
     return const _BatchResult(null, 'Extension context invalidated');
   }
   try {
-    final res = await _sendMessage({
+    final map = await ChromeApi.sendRuntimeMessage({
       'action': 'translateBatch',
       'texts': texts,
       'provider': provider.id,
       'targetLanguage': target.id,
       'enableLogging': _config.enableLogging,
-    }.jsify()).toDart;
-    final map = res?.dartify();
+    });
     if (map is Map && map['ok'] == true && map['translations'] is List) {
       final rawList = map['translations'] as List;
       final cachedCount = map['cachedCount'] is int ? map['cachedCount'] as int : 0;
       final apiCalls = map['apiCalls'] is int ? map['apiCalls'] as int : 0;
+      final partialError = map['error']?.toString();
       BilinguaXLogger.info(
         'content',
-        'Batch [${provider.id}:${target.id}] resolved ${rawList.length} item(s): cached=$cachedCount apiCalls=$apiCalls',
+        'Batch [${provider.id}:${target.id}] resolved ${rawList.length} item(s): '
+            'cached=$cachedCount apiCalls=$apiCalls',
       );
       return _BatchResult(
         rawList
             .map((item) => item is String && item.trim().isNotEmpty ? item.trim() : null)
             .toList(),
+        partialError,
       );
     }
     final errMsg = map is Map && map['error'] != null
@@ -178,7 +298,7 @@ Future<_BatchResult> _requestBatchTranslationResult(
     );
     return _BatchResult(null, errMsg);
   } catch (err) {
-    if (_isInvalidatedError(err)) {
+    if (ChromeApi.isInvalidatedError(err)) {
       _handleContextInvalidated(err);
       return const _BatchResult(null, 'Extension context invalidated');
     }
@@ -196,313 +316,15 @@ Future<List<String?>?> _requestBatchTranslation(
   return result.translations;
 }
 
-void _appendTranslation(web.Element source, String translatedText) {
-  if (source.querySelector('.${DomFilter.translationClass}') != null) return;
-  if (source.nextElementSibling?.classList.contains(DomFilter.translationClass) == true) {
-    return;
-  }
-
-  final isSubtitle = DomFilter.isSubtitleNode(source);
-  final node = web.document.createElement('div')
-    ..className = DomFilter.translationClass
-    ..textContent = translatedText;
-
-  if (node is web.HTMLElement) {
-    node.setAttribute('lang', _config.targetLanguage.htmlLang);
-    if (_config.targetLanguage.isRtl) {
-      node.setAttribute('dir', 'rtl');
-    } else {
-      node.removeAttribute('dir');
-    }
-    node.setAttribute('data-bilinguax-provider', _config.provider.id);
-    node.setAttribute('data-bilinguax-target', _config.targetLanguage.id);
-    node.style.opacity = isSubtitle ? '1' : _config.translationOpacity.toStringAsFixed(2);
-    node.style.fontSize = isSubtitle
-        ? '${_config.subtitleFontSize}px'
-        : '${(_config.translationFontScale * 100).round()}%';
-  }
-
-  // Never replace the original text; append cleanly directly beneath.
-  // For list items (<li>), append inside so HTML stays valid and bullet alignment is preserved.
-  if (isSubtitle) {
-    node.classList.add('bilinguax-subtitle');
-    source.parentElement?.appendChild(node);
-  } else if (source.tagName.toUpperCase() == 'LI') {
-    node.classList.add('bilinguax-list-item');
-    source.appendChild(node);
-  } else {
-    source.insertAdjacentElement('afterend', node);
-  }
-}
-
-final RegExp _interleavedBreakPattern = RegExp(r'\n[ \t\u00a0]*\n+');
-
-bool _fragmentHasContent(web.DocumentFragment frag) {
-  final children = frag.childNodes;
-  for (var i = 0; i < children.length; i++) {
-    final child = children.item(i);
-    if (child == null) continue;
-    if (child.nodeType == web.Node.ELEMENT_NODE) return true;
-    if (child.nodeType == web.Node.TEXT_NODE && (child.textContent ?? '').trim().isNotEmpty) {
-      return true;
-    }
-  }
-  return false;
-}
-
-void _trimFragmentEdgeWhitespace(web.DocumentFragment frag) {
-  while (frag.firstChild != null) {
-    final first = frag.firstChild!;
-    if (first.nodeType != web.Node.TEXT_NODE) break;
-    final trimmedLeft = (first.textContent ?? '').replaceFirst(RegExp(r'^\s+'), '');
-    if (trimmedLeft.isEmpty) {
-      frag.removeChild(first);
-    } else {
-      first.textContent = trimmedLeft;
-      break;
-    }
-  }
-  while (frag.lastChild != null) {
-    final last = frag.lastChild!;
-    if (last.nodeType != web.Node.TEXT_NODE) break;
-    final trimmedRight = (last.textContent ?? '').replaceFirst(RegExp(r'\s+$'), '');
-    if (trimmedRight.isEmpty) {
-      frag.removeChild(last);
-    } else {
-      last.textContent = trimmedRight;
-      break;
-    }
-  }
-}
-
-List<web.DocumentFragment> _splitSourceIntoParagraphFragments(web.Element source) {
-  final buckets = <web.DocumentFragment>[];
-  var current = web.document.createDocumentFragment();
-  var prevWasBr = false;
-
-  void flush() {
-    if (_fragmentHasContent(current)) {
-      _trimFragmentEdgeWhitespace(current);
-      buckets.add(current);
-      current = web.document.createDocumentFragment();
-    }
-    prevWasBr = false;
-  }
-
-  void walk(web.Node node) {
-    final children = node.childNodes;
-    for (var i = 0; i < children.length; i++) {
-      final child = children.item(i);
-      if (child == null) continue;
-
-      if (child.nodeType == web.Node.TEXT_NODE) {
-        final raw = (child.textContent ?? '')
-            .replaceAll('\r\n', '\n')
-            .replaceAll('\r', '\n');
-        final parts = raw.split(_interleavedBreakPattern);
-        for (var p = 0; p < parts.length; p++) {
-          if (p > 0) {
-            flush();
-          }
-          if (parts[p].isNotEmpty) {
-            current.appendChild(web.document.createTextNode(parts[p]));
-            if (parts[p].trim().isNotEmpty) {
-              prevWasBr = false;
-            }
-          }
-        }
-        continue;
-      }
-
-      if (child.nodeType == web.Node.ELEMENT_NODE && child is web.Element) {
-        final tag = child.tagName.toUpperCase();
-        if (tag == 'BR') {
-          if (prevWasBr) {
-            flush();
-          } else {
-            prevWasBr = true;
-            current.appendChild(child.cloneNode(false));
-          }
-          continue;
-        }
-        final innerRaw = (child.textContent ?? '')
-            .replaceAll('\r\n', '\n')
-            .replaceAll('\r', '\n');
-        if (tag == 'SPAN' && _interleavedBreakPattern.hasMatch(innerRaw)) {
-          walk(child);
-          continue;
-        }
-        prevWasBr = false;
-        current.appendChild(child.cloneNode(true));
-      }
-    }
-  }
-
-  walk(source);
-  flush();
-  return buckets;
-}
-
-String _textSignature(String text) {
-  final head = text.length > 32 ? text.substring(0, 32) : text;
-  final tail = text.length > 32 ? text.substring(text.length - 32) : text;
-  return '${text.length}|$head|$tail';
-}
-
-void _resetElementTranslation(web.Element source) {
-  final next = source.nextElementSibling;
-  if (next != null && next.classList.contains(DomFilter.translationClass)) {
-    next.remove();
-  }
-  final nested = source.querySelector('.${DomFilter.translationClass}');
-  if (nested != null) {
-    nested.remove();
-  }
-  if (source is web.HTMLElement && source.getAttribute(_hiddenOrigAttr) == 'true') {
-    source.style.display = source.getAttribute(_prevDisplayAttr) ?? '';
-    source.removeAttribute(_prevDisplayAttr);
-    source.removeAttribute(_hiddenOrigAttr);
-  }
-  source.removeAttribute(DomFilter.processedAttr);
-  source.removeAttribute(_origSigAttr);
-}
-
-void _proxyClonedButtons(web.Element source, web.Element container) {
-  final origButtons = source.querySelectorAll('button');
-  final clonedButtons = container.querySelectorAll('button');
-  final count = origButtons.length < clonedButtons.length
-      ? origButtons.length
-      : clonedButtons.length;
-  for (var i = 0; i < count; i++) {
-    final orig = origButtons.item(i);
-    final clone = clonedButtons.item(i);
-    if (orig is! web.HTMLElement || clone is! web.HTMLElement) continue;
-    clone.addEventListener(
-      'click',
-      ((web.Event event) {
-        event.preventDefault();
-        event.stopPropagation();
-        _resetElementTranslation(source);
-        orig.click();
-        Timer(const Duration(milliseconds: 120), () {
-          if (_isExtensionContextValid() && _config.enabled) {
-            unawaited(_scanPage(trigger: 'showMore'));
-          }
-        });
-      }).toJS,
-    );
-  }
-}
-
-void _appendInterleavedTranslation(
-  web.Element source,
-  List<String> origParagraphs,
-  List<String?> translatedParagraphs,
-) {
-  if (source.nextElementSibling?.classList.contains(DomFilter.translationClass) == true) {
-    return;
-  }
-
-  final sourceClasses = (source.getAttribute('class') ?? '').trim();
-  final container = web.document.createElement('div')
-    ..className = sourceClasses.isNotEmpty
-        ? '$sourceClasses ${DomFilter.translationClass} bilinguax-interleaved'
-        : '${DomFilter.translationClass} bilinguax-interleaved';
-  if (container is! web.HTMLElement) return;
-  container.setAttribute(DomFilter.processedAttr, 'true');
-  container.setAttribute('data-bilinguax-mode', 'interleaved');
-  container.setAttribute('data-bilinguax-provider', _config.provider.id);
-  container.setAttribute('data-bilinguax-target', _config.targetLanguage.id);
-
-  final dirAttr = source.getAttribute('dir');
-  if (dirAttr != null && dirAttr.isNotEmpty) {
-    container.setAttribute('dir', dirAttr);
-  }
-  final sourceLang = source.getAttribute('lang');
-
-  final fragments = _splitSourceIntoParagraphFragments(source);
-  final useFragments = fragments.length == origParagraphs.length;
-
-  final opacityStr = _config.translationOpacity.toStringAsFixed(2);
-  final fontSizeStr = '${(_config.translationFontScale * 100).round()}%';
-
-  for (var i = 0; i < origParagraphs.length; i++) {
-    final origDiv = web.document.createElement('div')
-      ..className = 'bilinguax-orig-para';
-    if (origDiv is web.HTMLElement && sourceLang != null && sourceLang.isNotEmpty) {
-      origDiv.setAttribute('lang', sourceLang);
-    }
-    if (useFragments) {
-      origDiv.appendChild(fragments[i]);
-    } else {
-      origDiv.textContent = origParagraphs[i];
-    }
-    container.appendChild(origDiv);
-
-    final zh = i < translatedParagraphs.length ? translatedParagraphs[i] : null;
-    if (zh != null && zh.isNotEmpty) {
-      final zhDiv = web.document.createElement('div')
-        ..className = 'bilinguax-para-zh'
-        ..textContent = zh;
-      if (zhDiv is web.HTMLElement) {
-        zhDiv.setAttribute('lang', _config.targetLanguage.htmlLang);
-        if (_config.targetLanguage.isRtl) {
-          zhDiv.setAttribute('dir', 'rtl');
-        } else {
-          zhDiv.removeAttribute('dir');
-        }
-        zhDiv.style.opacity = opacityStr;
-        zhDiv.style.fontSize = fontSizeStr;
-      }
-      container.appendChild(zhDiv);
-    }
-  }
-
-  // Forward clicks on cloned Show More / Show Less buttons to React's real hidden button.
-  if (useFragments) {
-    _proxyClonedButtons(source, container);
-  }
-
-  // Keep the original X DOM node intact (hidden) so React never throws and Show Origin restores it losslessly.
-  if (source is web.HTMLElement) {
-    source.setAttribute(_prevDisplayAttr, source.style.display);
-    source.setAttribute(_hiddenOrigAttr, 'true');
-    source.style.display = 'none';
-  }
-  source.insertAdjacentElement('afterend', container);
-}
-
-int _countInjectedNodes() {
-  return web.document.querySelectorAll('.${DomFilter.translationClass}').length;
-}
+int _countInjectedNodes() => TranslationRenderer.countInjectedNodes(web.document);
 
 int _clearInjectedNodes() {
+  _stabilizer.clearPending();
+  _injectedOnceSigs.clear();
   _captionHook.clearOverlays(web.document);
   final ytCleared = _ytCaptionHook.clearOverlays(web.document);
-
-  final hidden = web.document.querySelectorAll('[$_hiddenOrigAttr]');
-  for (var i = 0; i < hidden.length; i++) {
-    final el = hidden.item(i);
-    if (el is web.HTMLElement) {
-      el.style.display = el.getAttribute(_prevDisplayAttr) ?? '';
-      el.removeAttribute(_prevDisplayAttr);
-      el.removeAttribute(_hiddenOrigAttr);
-    }
-  }
-
-  final injected = web.document.querySelectorAll('.${DomFilter.translationClass}');
-  final clearedCount = ytCleared + injected.length;
-  for (var i = injected.length - 1; i >= 0; i--) {
-    injected.item(i)?.parentNode?.removeChild(injected.item(i)!);
-  }
-  final processed = web.document.querySelectorAll('[${DomFilter.processedAttr}]');
-  for (var i = 0; i < processed.length; i++) {
-    final el = processed.item(i);
-    if (el is web.Element) {
-      el.removeAttribute(DomFilter.processedAttr);
-      el.removeAttribute(_origSigAttr);
-    }
-  }
+  final domCleared = TranslationRenderer.clearInjectedNodes(web.document);
+  final clearedCount = ytCleared + domCleared;
   _scanGeneration += 1;
   _isTranslated = false;
   BilinguaXLogger.info('content', 'Show Origin: cleared $clearedCount injected node(s).');
@@ -521,6 +343,14 @@ Map<String, Object?> _scanResponsePayload(_ScanResult result) {
     'targetLabel': _config.targetLanguage.label,
     if (result.error != null) 'error': result.error,
   };
+}
+
+bool _isManualTrigger(String trigger) {
+  return trigger == 'popup:translate' ||
+      trigger == 'target:updated' ||
+      trigger == 'whitelist:updated' ||
+      trigger == 'config:updated' ||
+      trigger == 'showMore';
 }
 
 Future<_ScanResult> _scanPage({
@@ -554,12 +384,177 @@ Future<_ScanResult> _scanPage({
   return future;
 }
 
+PendingDomInjection _buildDomInjection({
+  required web.Element element,
+  required bool isSubtitle,
+  required List<String> paragraphs,
+  required List<String?> slice,
+  required int generation,
+  required BilinguaXConfig configSnapshot,
+  String origSig = '',
+}) {
+  return PendingDomInjection(
+    element: element,
+    generation: generation,
+    isSubtitle: isSubtitle,
+    paragraphs: paragraphs,
+    apply: () {
+      bool inserted;
+      if (paragraphs.length >= 2) {
+        inserted = TranslationRenderer.appendInterleavedTranslation(
+          element,
+          paragraphs,
+          slice,
+          configSnapshot,
+          onShowMore: () {
+            if (_isExtensionContextValid() && _config.enabled) {
+              unawaited(_scanPage(trigger: 'showMore'));
+            }
+          },
+        );
+      } else {
+        final firstTranslated = slice.firstWhere(
+          (item) => item != null && item.isNotEmpty,
+          orElse: () => null,
+        );
+        if (firstTranslated == null) return false;
+        inserted = TranslationRenderer.appendTranslation(
+          element,
+          firstTranslated,
+          configSnapshot,
+        );
+      }
+      if (inserted && !isSubtitle && origSig.isNotEmpty) {
+        _markInjectedOnce(configSnapshot.provider, configSnapshot.targetLanguage, origSig);
+      }
+      return inserted;
+    },
+  );
+}
+
+/// Synchronously restores cached translations on X virtualizer cells that were
+/// previously translated, unmounted while off-screen, and just remounted by X.
+///
+/// Running inside the `MutationObserver` microtask (before layout/paint and
+/// before X's `ResizeObserver` measures the remounted cell) ensures the cell's
+/// DOM height matches the expanded height X's VirtualScroller already cached,
+/// eliminating remount shrink-and-bounce scroll jumps.
+void _restoreRemountedXCells(List<web.Element> addedElements) {
+  if (_injectedOnceSigs.isEmpty ||
+      !_isExtensionContextValid() ||
+      !_shouldAutoTranslate() ||
+      _isExcludedPage()) {
+    return;
+  }
+  if (DomFilter.detectSite(web.window.location.hostname) != TargetSite.x) {
+    return;
+  }
+
+  final configSnapshot = _config;
+  final provider = configSnapshot.provider;
+  final target = configSnapshot.targetLanguage;
+  var restored = 0;
+
+  void tryRestore(web.Element el) {
+    if (!el.isConnected) return;
+    if (el.getAttribute(DomFilter.processedAttr) == 'true' ||
+        el.classList.contains(DomFilter.translationClass) ||
+        el.closest('.${DomFilter.translationClass}') != null) {
+      return;
+    }
+    if (el.closest('[data-testid="twitterArticleReadView"]') != null) return;
+
+    final rawText = DomFilter.readCleanText(el);
+    if (rawText.isEmpty) return;
+    final sig = TextAnalyzer.textSignature(rawText);
+    if (!_wasInjectedOnce(provider, target, sig)) return;
+
+    final langHint = (el.getAttribute('lang') ??
+            el.closest('[lang]')?.getAttribute('lang') ??
+            '')
+        .trim()
+        .toLowerCase();
+    final splitRaw = DomFilter.splitParagraphs(rawText);
+    final paragraphs = splitRaw.length >= 2 ? splitRaw : <String>[rawText];
+    final slice = <String?>[];
+    var anyTranslated = false;
+
+    for (final para in paragraphs) {
+      final skipPara = paragraphs.length >= 2 &&
+          (DomFilter.isLinkOnlyParagraph(para) ||
+              DomFilter.countTranslatableUnits(para, langHint: langHint) == 0 ||
+              DomFilter.isAlreadyTargetLanguage(para, target, langHint: langHint));
+      if (skipPara) {
+        slice.add(null);
+        continue;
+      }
+      final cached = _readPageCache(provider, target, para);
+      if (cached == null) {
+        // Incomplete cache — let normal scan handle it rather than half-rendering.
+        return;
+      }
+      slice.add(cached);
+      anyTranslated = true;
+    }
+    if (!anyTranslated) return;
+
+    el.setAttribute(DomFilter.processedAttr, 'true');
+    el.setAttribute(TranslationRenderer.origSigAttr, sig);
+
+    final ok = paragraphs.length >= 2
+        ? TranslationRenderer.appendInterleavedTranslation(
+            el,
+            paragraphs,
+            slice,
+            configSnapshot,
+            onShowMore: () {
+              if (_isExtensionContextValid() && _config.enabled) {
+                unawaited(_scanPage(trigger: 'showMore'));
+              }
+            },
+          )
+        : TranslationRenderer.appendTranslation(
+            el,
+            slice.firstWhere((s) => s != null && s.isNotEmpty)!,
+            configSnapshot,
+          );
+    if (ok) {
+      restored += 1;
+    } else {
+      TranslationRenderer.unlockElement(el);
+    }
+  }
+
+  for (final root in addedElements) {
+    if (!root.isConnected) continue;
+    if (DomFilter.isXPostNode(root)) {
+      tryRestore(root);
+    }
+    final nested = root.querySelectorAll('[data-testid="tweetText"]');
+    for (var i = 0; i < nested.length; i++) {
+      final node = nested.item(i);
+      if (node is web.Element) {
+        tryRestore(node);
+      }
+    }
+  }
+
+  if (restored > 0) {
+    BilinguaXLogger.info(
+      'scroll',
+      'Synchronously restored $restored remounted X cell(s) before paint',
+    );
+  }
+}
+
 Future<_ScanResult> _runScan({required String trigger}) async {
   _isScanning = true;
   _rescanPending = false;
   final myGen = _scanGeneration;
-  final scanProvider = _config.provider;
-  final scanTarget = _config.targetLanguage;
+  final configSnapshot = _config;
+  final scanProvider = configSnapshot.provider;
+  final scanTarget = configSnapshot.targetLanguage;
+  final manual = _isManualTrigger(trigger);
   _activeScanProvider = scanProvider;
   _activeScanTarget = scanTarget;
   final watch = Stopwatch()..start();
@@ -581,36 +576,41 @@ Future<_ScanResult> _runScan({required String trigger}) async {
     } else if (site == TargetSite.youtube) {
       _ytCaptionHook.attachAndSync(web.document);
     }
-    final candidates = DomFilter.queryCandidates(web.document, site, _config);
+
+    final rawCandidates = DomFilter.queryCandidates(web.document, site, configSnapshot);
+    final candidates = _stabilizer.filterAndPrioritizeCandidates(
+      rawCandidates,
+      site: site,
+      isManualTrigger: manual,
+    );
 
     BilinguaXLogger.info(
       'content',
       'Scan start ($trigger) host=$hostname site=${site.name} provider=${scanProvider.id} '
-          'minWords=${_config.minWords} candidates=${candidates.length}',
+          'minWords=${configSnapshot.minWords} raw=${rawCandidates.length} inWindow=${candidates.length}',
     );
 
-    // Each queued entry maps a DOM element to its paragraph list and batch index per paragraph (-1 = skip translating).
-    final queued = <(web.Element, List<String>, List<int>)>[];
+    final readyFromPageCache = <PendingDomInjection>[];
+    final queued = <_QueuedCandidate>[];
     final batchedTexts = <String>[];
 
     for (final element in candidates) {
       final isXPost = DomFilter.isXPostNode(element);
       final rawText = DomFilter.readCleanText(element);
-      final currentSig = _textSignature(rawText);
+      final currentSig = TextAnalyzer.textSignature(rawText);
 
       // Re-translate X posts whose text expanded/changed (e.g. after clicking Show more).
       if (isXPost &&
           !element.classList.contains(DomFilter.translationClass) &&
           element.getAttribute(DomFilter.processedAttr) == 'true') {
-        final prevSig = element.getAttribute(_origSigAttr);
+        final prevSig = element.getAttribute(TranslationRenderer.origSigAttr);
         if (prevSig != null && prevSig.isNotEmpty && prevSig != currentSig) {
           BilinguaXLogger.info('content', 'X post text changed (Show more/less); re-translating.');
-          _resetElementTranslation(element);
+          TranslationRenderer.resetElementTranslation(element);
         }
       }
 
-      final verdict = DomFilter.evaluate(element, _config);
-
+      final verdict = DomFilter.evaluate(element, configSnapshot);
       if (!verdict.shouldTranslate) {
         skipped += 1;
         if (verdict.reason.startsWith('Already ') && verdict.reason != 'Already translated') {
@@ -635,35 +635,90 @@ Future<_ScanResult> _runScan({required String trigger}) async {
           : <String>[rawText];
       final effectiveParagraphs = splitRaw.length >= 2 ? splitRaw : <String>[rawText];
 
-      final batchIndices = <int>[];
-      var queuedForElement = 0;
+      final localUncached = <String>[];
+      final localIndices = <int>[];
+      final cachedSlice = <String?>[];
+      var translatableCount = 0;
+
       for (final para in effectiveParagraphs) {
         final skipPara = effectiveParagraphs.length >= 2 &&
             (DomFilter.isLinkOnlyParagraph(para) ||
                 DomFilter.countTranslatableUnits(para, langHint: langHint) == 0 ||
                 DomFilter.isAlreadyTargetLanguage(para, scanTarget, langHint: langHint));
         if (skipPara) {
-          batchIndices.add(-1);
+          localIndices.add(-1);
+          cachedSlice.add(null);
+          continue;
+        }
+        translatableCount += 1;
+        final cached = _readPageCache(scanProvider, scanTarget, para);
+        if (cached != null) {
+          localIndices.add(-1);
+          cachedSlice.add(cached);
         } else {
-          batchIndices.add(batchedTexts.length);
-          batchedTexts.add(para);
-          queuedForElement += 1;
+          localIndices.add(localUncached.length);
+          localUncached.add(para);
+          cachedSlice.add(null);
         }
       }
 
-      if (queuedForElement == 0) {
+      if (translatableCount == 0) {
         skipped += 1;
         continue;
       }
 
-      BilinguaXLogger.info(
-        'filter',
-        'QUEUE <${element.tagName.toLowerCase()}> (${verdict.wordCount}w, ${effectiveParagraphs.length}p, translate=$queuedForElement) '
-            'text="${BilinguaXLogger.snippet(rawText)}"',
+      if (localUncached.isEmpty) {
+        element.setAttribute(DomFilter.processedAttr, 'true');
+        element.setAttribute(TranslationRenderer.origSigAttr, currentSig);
+        readyFromPageCache.add(
+          _buildDomInjection(
+            element: element,
+            isSubtitle: isSubtitle,
+            paragraphs: effectiveParagraphs,
+            slice: cachedSlice,
+            generation: myGen,
+            configSnapshot: configSnapshot,
+            origSig: currentSig,
+          ),
+        );
+      } else {
+        if (!manual && queued.length >= _maxNetworkPostsPerScan) {
+          // Keep network batches lean so visible posts finish quickly; schedule
+          // a follow-up scan to preload remaining below-viewport posts.
+          _rescanPending = true;
+          continue;
+        }
+        final baseIdx = batchedTexts.length;
+        batchedTexts.addAll(localUncached);
+        final batchIndices = [
+          for (final idx in localIndices) idx < 0 ? -1 : baseIdx + idx,
+        ];
+        element.setAttribute(DomFilter.processedAttr, 'true');
+        element.setAttribute(TranslationRenderer.origSigAttr, currentSig);
+        BilinguaXLogger.info(
+          'filter',
+          'QUEUE <${element.tagName.toLowerCase()}> (${verdict.wordCount}w, ${effectiveParagraphs.length}p, fetch=${localUncached.length}) '
+              'text="${BilinguaXLogger.snippet(rawText)}"',
+        );
+        queued.add(
+          _QueuedCandidate(
+            element: element,
+            isSubtitle: isSubtitle,
+            paragraphs: effectiveParagraphs,
+            batchIndices: batchIndices,
+            cachedSlice: cachedSlice,
+          ),
+        );
+      }
+    }
+
+    // Inject instant page-cache hits immediately without waiting for network I/O.
+    if (readyFromPageCache.isNotEmpty) {
+      translatedNow += _stabilizer.applyOrQueueBatch(
+        readyFromPageCache,
+        site: site,
+        forceImmediate: manual,
       );
-      element.setAttribute(DomFilter.processedAttr, 'true');
-      element.setAttribute(_origSigAttr, currentSig);
-      queued.add((element, effectiveParagraphs, batchIndices));
     }
 
     if (queued.isNotEmpty) {
@@ -673,7 +728,7 @@ Future<_ScanResult> _runScan({required String trigger}) async {
         scanTarget,
       );
 
-      // Ignore results from a scan invalidated by Show Origin, blacklist, or an engine switch.
+      // Ignore results invalidated by Show Origin, blacklist, or an engine switch.
       if (!_contextInvalidated && myGen != _scanGeneration) {
         BilinguaXLogger.info(
           'content',
@@ -685,49 +740,62 @@ Future<_ScanResult> _runScan({required String trigger}) async {
       final translations = batchRes.translations;
       if (_contextInvalidated || translations == null) {
         for (final entry in queued) {
-          entry.$1.removeAttribute(DomFilter.processedAttr);
-          entry.$1.removeAttribute(_origSigAttr);
+          TranslationRenderer.unlockElement(entry.element);
         }
         failed = queued.length;
         lastError = batchRes.error ?? 'Translation request failed (${scanProvider.label})';
       } else {
+        if (batchRes.error != null) {
+          lastError = batchRes.error;
+        }
+        final readyFromNetwork = <PendingDomInjection>[];
         for (final entry in queued) {
-          final element = entry.$1;
-          final paragraphs = entry.$2;
-          final indices = entry.$3;
-          final slice = <String?>[];
-          for (var p = 0; p < indices.length; p++) {
-            final idx = indices[p];
-            final candidate =
-                idx >= 0 && idx < translations.length ? translations[idx] : null;
+          final slice = List<String?>.from(entry.cachedSlice);
+          for (var p = 0; p < entry.batchIndices.length; p++) {
+            final idx = entry.batchIndices[p];
+            if (idx < 0) continue;
+            final candidate = idx < translations.length ? translations[idx] : null;
             if (candidate != null &&
-                isUntranslatedEcho(paragraphs[p], candidate, scanTarget)) {
+                isUntranslatedEcho(entry.paragraphs[p], candidate, scanTarget)) {
               BilinguaXLogger.warn(
                 'content',
-                'Discarded untranslated echo for target=${scanTarget.id}: "${BilinguaXLogger.snippet(paragraphs[p])}"',
+                'Discarded untranslated echo for target=${scanTarget.id}: '
+                    '"${BilinguaXLogger.snippet(entry.paragraphs[p])}"',
               );
-              slice.add(null);
+              slice[p] = null;
+            } else if (candidate != null && candidate.isNotEmpty) {
+              _writePageCache(scanProvider, scanTarget, entry.paragraphs[p], candidate);
+              slice[p] = candidate;
             } else {
-              slice.add(candidate);
+              slice[p] = null;
             }
           }
 
           if (slice.any((item) => item != null && item.isNotEmpty)) {
-            if (paragraphs.length >= 2) {
-              _appendInterleavedTranslation(element, paragraphs, slice);
-            } else {
-              final firstZh = slice.firstWhere((item) => item != null && item.isNotEmpty, orElse: () => null);
-              if (firstZh != null) {
-                _appendTranslation(element, firstZh);
-              }
-            }
-            translatedNow += 1;
+            readyFromNetwork.add(
+              _buildDomInjection(
+                element: entry.element,
+                isSubtitle: entry.isSubtitle,
+                paragraphs: entry.paragraphs,
+                slice: slice,
+                generation: myGen,
+                configSnapshot: configSnapshot,
+                origSig: entry.element.getAttribute(TranslationRenderer.origSigAttr) ?? '',
+              ),
+            );
           } else {
             failed += 1;
             lastError ??= 'Empty translation returned by ${scanProvider.label}';
-            element.removeAttribute(DomFilter.processedAttr);
-            element.removeAttribute(_origSigAttr);
+            TranslationRenderer.unlockElement(entry.element);
           }
+        }
+
+        if (readyFromNetwork.isNotEmpty) {
+          translatedNow += _stabilizer.applyOrQueueBatch(
+            readyFromNetwork,
+            site: site,
+            forceImmediate: manual,
+          );
         }
       }
     }
@@ -739,7 +807,8 @@ Future<_ScanResult> _runScan({required String trigger}) async {
     BilinguaXLogger.info(
       'content',
       'Scan done ($trigger) in ${watch.elapsedMilliseconds}ms: '
-          'added=$translatedNow failed=$failed skipped=$skipped totalInjected=$totalInjected'
+          'added=$translatedNow deferred=${_stabilizer.pendingCount} '
+          'failed=$failed skipped=$skipped totalInjected=$totalInjected'
           '${lastError != null ? ' error="$lastError"' : ''}',
     );
     final result = _ScanResult(
@@ -751,7 +820,7 @@ Future<_ScanResult> _runScan({required String trigger}) async {
     _lastScanResult = result;
     return result;
   } catch (err) {
-    if (_isInvalidatedError(err)) {
+    if (ChromeApi.isInvalidatedError(err)) {
       _handleContextInvalidated(err);
     } else {
       BilinguaXLogger.error('content', 'Unexpected scan error ($trigger)', err);
@@ -768,7 +837,10 @@ Future<_ScanResult> _runScan({required String trigger}) async {
     _isScanning = false;
     _activeScanProvider = null;
     _activeScanTarget = null;
-    if (_rescanPending && _shouldAutoTranslate() && _isExtensionContextValid()) {
+    if (_rescanPending &&
+        !_stabilizer.isUserScrolling &&
+        _shouldAutoTranslate() &&
+        _isExtensionContextValid()) {
       _rescanPending = false;
       final next = _runScan(trigger: 'queued');
       _activeScanFuture = next;
@@ -777,6 +849,23 @@ Future<_ScanResult> _runScan({required String trigger}) async {
       _activeScanFuture = null;
     }
   }
+}
+
+void _replyAfterScan(
+  Future<_ScanResult> scanFuture,
+  JSFunction sendResponse,
+) {
+  scanFuture.then((result) {
+    if (!_isExtensionContextValid()) return;
+    sendResponse.callAsFunction(null, _scanResponsePayload(result).jsify());
+  }).catchError((Object err) {
+    if (ChromeApi.isInvalidatedError(err)) {
+      _handleContextInvalidated(err);
+      return;
+    }
+    BilinguaXLogger.error('content', 'Popup-triggered scan failed', err);
+    sendResponse.callAsFunction(null, {'ok': false, 'error': err.toString()}.jsify());
+  });
 }
 
 Future<void> main() async {
@@ -816,7 +905,20 @@ Future<void> main() async {
     ),
   );
 
+  _stabilizer = ScrollStabilizer(
+    getGeneration: () => _scanGeneration,
+    onScrollSettled: () {
+      if (!_isExtensionContextValid()) {
+        _handleContextInvalidated();
+        return;
+      }
+      if (!_shouldAutoTranslate()) return;
+      unawaited(_scanPage(trigger: 'scroll'));
+    },
+  );
+
   _watcher = MutationWatcher(
+    onNodesAdded: _restoreRemountedXCells,
     onMutation: () {
       if (!_isExtensionContextValid()) {
         _handleContextInvalidated();
@@ -846,73 +948,93 @@ Future<void> main() async {
         'logging=${_config.enableLogging}',
   );
 
-  _onMessage(
-    ((JSAny? message, JSAny? _sender, JSFunction sendResponse) {
-      if (!_isExtensionContextValid()) {
-        _handleContextInvalidated();
-        return false.toJS;
+  ChromeApi.addRuntimeMessageListener((message, _sender, sendResponse) {
+    if (!_isExtensionContextValid()) {
+      _handleContextInvalidated();
+      return false.toJS;
+    }
+    final map = (message as JSObject?)?.dartify();
+    if (map is! Map) return false.toJS;
+
+    final action = map['action'];
+
+    if (action == 'getStatus') {
+      final excluded = _isExcludedPage();
+      final count = excluded ? 0 : _countInjectedNodes();
+      _isTranslated = count > 0;
+      sendResponse.callAsFunction(
+        null,
+        {
+          'ok': true,
+          'translated': _isTranslated,
+          'count': count,
+          'excluded': excluded,
+          'policy': _sitePolicy.id,
+          'hostname': web.window.location.hostname,
+        }.jsify(),
+      );
+      return false.toJS;
+    }
+
+    if (action == 'setLogging') {
+      final enabled = map['enableLogging'] == true;
+      _config = _config.copyWith(enableLogging: enabled);
+      BilinguaXLogger.enabled = enabled;
+      BilinguaXLogger.info('content', 'Diagnostic logging updated: $enabled');
+      sendResponse.callAsFunction(null, {'ok': true}.jsify());
+      return false.toJS;
+    }
+
+    if (action == 'showOrigin') {
+      _stopWatchers();
+      final cleared = _clearInjectedNodes();
+      _manualActive = false;
+      _config = _config.copyWith(enabled: false);
+      sendResponse.callAsFunction(
+        null,
+        {'ok': true, 'translated': false, 'cleared': cleared}.jsify(),
+      );
+      return false.toJS;
+    }
+
+    if (action == 'translate' || action == 'configUpdated') {
+      final prevPolicy = _sitePolicy;
+      final prevProvider = _config.provider;
+      final prevTarget = _config.targetLanguage;
+      final prevMinWords = _config.minWords;
+      final prevSkipUi = _config.skipUiComponents;
+      if (map['config'] is Map) {
+        _config = BilinguaXConfig.fromMap(map['config'] as Map);
+        BilinguaXLogger.enabled = _config.enableLogging;
       }
-      final map = (message as JSObject?)?.dartify();
-      if (map is! Map) return false.toJS;
+      _sitePolicy = _config.resolveDomainPolicy(web.window.location.hostname);
+      final engineChanged =
+          prevProvider != _config.provider || prevTarget != _config.targetLanguage;
+      final filterChanged =
+          prevMinWords != _config.minWords || prevSkipUi != _config.skipUiComponents;
 
-      final action = map['action'];
-
-      if (action == 'getStatus') {
-        final excluded = _isExcludedPage();
-        final count = excluded ? 0 : _countInjectedNodes();
-        _isTranslated = count > 0;
+      if (_sitePolicy == DomainPolicy.blacklisted) {
+        _stopWatchers();
+        _manualActive = false;
+        _clearInjectedNodes();
+        BilinguaXLogger.info('content', 'Domain blacklisted; translation blocked.');
         sendResponse.callAsFunction(
           null,
           {
-            'ok': true,
-            'translated': _isTranslated,
-            'count': count,
-            'excluded': excluded,
+            'ok': false,
+            'blocked': true,
             'policy': _sitePolicy.id,
-            'hostname': web.window.location.hostname,
+            'translated': false,
+            'count': 0,
+            'error': 'Domain is blacklisted',
           }.jsify(),
         );
         return false.toJS;
       }
 
-      if (action == 'setLogging') {
-        final enabled = map['enableLogging'] == true;
-        _config = _config.copyWith(enableLogging: enabled);
-        BilinguaXLogger.enabled = enabled;
-        BilinguaXLogger.info('content', 'Diagnostic logging updated: $enabled');
-        sendResponse.callAsFunction(null, {'ok': true}.jsify());
-        return false.toJS;
-      }
-
-      if (action == 'showOrigin') {
-        _stopWatchers();
-        final cleared = _clearInjectedNodes();
-        _manualActive = false;
-        _config = _config.copyWith(enabled: false);
-        sendResponse.callAsFunction(
-          null,
-          {'ok': true, 'translated': false, 'cleared': cleared}.jsify(),
-        );
-        return false.toJS;
-      }
-
-      if (action == 'translate' || action == 'configUpdated') {
-        final prevPolicy = _sitePolicy;
-        final prevProvider = _config.provider;
-        final prevTarget = _config.targetLanguage;
-        if (map['config'] is Map) {
-          _config = BilinguaXConfig.fromMap(map['config'] as Map);
-          BilinguaXLogger.enabled = _config.enableLogging;
-        }
-        _sitePolicy = _config.resolveDomainPolicy(web.window.location.hostname);
-        final engineChanged =
-            prevProvider != _config.provider || prevTarget != _config.targetLanguage;
-
-        if (_sitePolicy == DomainPolicy.blacklisted) {
-          _stopWatchers();
-          _manualActive = false;
-          _clearInjectedNodes();
-          BilinguaXLogger.info('content', 'Domain blacklisted; translation blocked.');
+      if (_isExcludedPage()) {
+        if (action == 'translate') {
+          BilinguaXLogger.info('content', 'Page excluded (x.com/notifications); translation skipped.');
           sendResponse.callAsFunction(
             null,
             {
@@ -921,146 +1043,92 @@ Future<void> main() async {
               'policy': _sitePolicy.id,
               'translated': false,
               'count': 0,
-              'error': 'Domain is blacklisted',
+              'error': 'Translation disabled on X notifications.',
             }.jsify(),
           );
           return false.toJS;
         }
-
-        if (_isExcludedPage()) {
-          if (action == 'translate') {
-            BilinguaXLogger.info('content', 'Page excluded (x.com/notifications); translation skipped.');
-            sendResponse.callAsFunction(
-              null,
-              {
-                'ok': false,
-                'blocked': true,
-                'policy': _sitePolicy.id,
-                'translated': false,
-                'count': 0,
-                'error': 'Translation disabled on X notifications.',
-              }.jsify(),
-            );
-            return false.toJS;
-          }
-          sendResponse.callAsFunction(
-            null,
-            {
-              'ok': true,
-              'policy': _sitePolicy.id,
-              'translated': false,
-              'count': 0,
-            }.jsify(),
-          );
-          return false.toJS;
-        }
-
-        if (action == 'configUpdated') {
-          final isActive = _sitePolicy == DomainPolicy.whitelisted || _manualActive;
-          if (isActive &&
-              engineChanged &&
-              (_countInjectedNodes() > 0 ||
-                  _isScanning ||
-                  _sitePolicy == DomainPolicy.whitelisted)) {
-            _clearInjectedNodes();
-            _config = _config.copyWith(enabled: true);
-            _startWatchers();
-            _scanPage(trigger: 'target:updated', waitForInFlight: true).then((result) {
-              if (!_isExtensionContextValid()) return;
-              sendResponse.callAsFunction(
-                null,
-                _scanResponsePayload(result).jsify(),
-              );
-            }).catchError((Object err) {
-              if (_isInvalidatedError(err)) {
-                _handleContextInvalidated(err);
-                return;
-              }
-              sendResponse.callAsFunction(
-                null,
-                {'ok': false, 'error': err.toString()}.jsify(),
-              );
-            });
-            return true.toJS;
-          }
-          if (_sitePolicy == DomainPolicy.whitelisted) {
-            _config = _config.copyWith(enabled: true);
-            _startWatchers();
-            if (prevPolicy != DomainPolicy.whitelisted || _countInjectedNodes() == 0) {
-              _scanPage(trigger: 'whitelist:updated', waitForInFlight: true).then((result) {
-                if (!_isExtensionContextValid()) return;
-                sendResponse.callAsFunction(
-                  null,
-                  _scanResponsePayload(result).jsify(),
-                );
-              }).catchError((Object err) {
-                if (_isInvalidatedError(err)) {
-                  _handleContextInvalidated(err);
-                  return;
-                }
-                sendResponse.callAsFunction(
-                  null,
-                  {'ok': false, 'error': err.toString()}.jsify(),
-                );
-              });
-              return true.toJS;
-            }
-          } else if (prevPolicy == DomainPolicy.whitelisted) {
-            // Moved off whitelist -> stop auto-translating until user manually clicks Translate.
-            _stopWatchers();
-            _manualActive = false;
-            _clearInjectedNodes();
-          }
-          final count = _countInjectedNodes();
-          sendResponse.callAsFunction(
-            null,
-            {
-              'ok': true,
-              'policy': _sitePolicy.id,
-              'translated': count > 0,
-              'count': count,
-            }.jsify(),
-          );
-          return false.toJS;
-        }
-
-        // Manual Translate action (allowed on both whitelisted and other sites).
-        final sameEngineInFlight = _isScanning &&
-            !engineChanged &&
-            _activeScanProvider == _config.provider &&
-            _activeScanTarget == _config.targetLanguage;
-        if (!sameEngineInFlight) {
-          _clearInjectedNodes();
-        }
-        _manualActive = true;
-        _config = _config.copyWith(enabled: true);
-        _startWatchers();
-
-        _scanPage(trigger: 'popup:translate', waitForInFlight: true).then((result) {
-          if (!_isExtensionContextValid()) return;
-          sendResponse.callAsFunction(
-            null,
-            _scanResponsePayload(result).jsify(),
-          );
-        }).catchError((Object err) {
-          if (_isInvalidatedError(err)) {
-            _handleContextInvalidated(err);
-            return;
-          }
-          BilinguaXLogger.error('content', 'Popup-triggered scan failed', err);
-          sendResponse.callAsFunction(
-            null,
-            {'ok': false, 'error': err.toString()}.jsify(),
-          );
-        });
-        return true.toJS;
+        sendResponse.callAsFunction(
+          null,
+          {
+            'ok': true,
+            'policy': _sitePolicy.id,
+            'translated': false,
+            'count': 0,
+          }.jsify(),
+        );
+        return false.toJS;
       }
 
-      return false.toJS;
-    }).toJS,
-  );
+      if (action == 'configUpdated') {
+        final isActive = _sitePolicy == DomainPolicy.whitelisted || _manualActive;
+        if (isActive &&
+            (engineChanged || filterChanged) &&
+            (_countInjectedNodes() > 0 ||
+                _isScanning ||
+                _sitePolicy == DomainPolicy.whitelisted)) {
+          _clearInjectedNodes();
+          _config = _config.copyWith(enabled: true);
+          _startWatchers();
+          _replyAfterScan(
+            _scanPage(
+              trigger: engineChanged ? 'target:updated' : 'config:updated',
+              waitForInFlight: true,
+            ),
+            sendResponse,
+          );
+          return true.toJS;
+        }
+        if (_sitePolicy == DomainPolicy.whitelisted) {
+          _config = _config.copyWith(enabled: true);
+          _startWatchers();
+          if (prevPolicy != DomainPolicy.whitelisted || _countInjectedNodes() == 0) {
+            _replyAfterScan(
+              _scanPage(trigger: 'whitelist:updated', waitForInFlight: true),
+              sendResponse,
+            );
+            return true.toJS;
+          }
+        } else if (prevPolicy == DomainPolicy.whitelisted) {
+          _stopWatchers();
+          _manualActive = false;
+          _clearInjectedNodes();
+        }
+        final count = _countInjectedNodes();
+        sendResponse.callAsFunction(
+          null,
+          {
+            'ok': true,
+            'policy': _sitePolicy.id,
+            'translated': count > 0,
+            'count': count,
+          }.jsify(),
+        );
+        return false.toJS;
+      }
 
-  // Only whitelisted domains start translating automatically on page load.
+      // Manual Translate action (allowed on both whitelisted and other sites).
+      final sameEngineInFlight = _isScanning &&
+          !engineChanged &&
+          _activeScanProvider == _config.provider &&
+          _activeScanTarget == _config.targetLanguage;
+      if (!sameEngineInFlight) {
+        _clearInjectedNodes();
+      }
+      _manualActive = true;
+      _config = _config.copyWith(enabled: true);
+      _startWatchers();
+
+      _replyAfterScan(
+        _scanPage(trigger: 'popup:translate', waitForInFlight: true),
+        sendResponse,
+      );
+      return true.toJS;
+    }
+
+    return false.toJS;
+  });
+
   if (_sitePolicy == DomainPolicy.whitelisted && _config.enabled) {
     _startWatchers();
     if (_isExcludedPage()) {

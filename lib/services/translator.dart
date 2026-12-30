@@ -59,6 +59,7 @@ final RegExp _hanScriptPattern = RegExp(r'[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufa
 final RegExp _arabicScriptPattern = RegExp(r'[\u0600-\u06ff]');
 final RegExp _devanagariScriptPattern = RegExp(r'[\u0900-\u097f]');
 final RegExp _thaiScriptPattern = RegExp(r'[\u0e00-\u0e7f]');
+final RegExp _cyrillicScriptPattern = RegExp(r'[\u0400-\u04ff]');
 final RegExp _collapseWsPattern = RegExp(r'\s+');
 final RegExp _urlStripPattern = RegExp(r'https?://\S+', caseSensitive: false);
 final RegExp _latinWordPattern = RegExp(r"[A-Za-z]+(?:['’][A-Za-z]+)*");
@@ -76,6 +77,7 @@ String classifyScriptBucket(String text) {
   final han = _hanScriptPattern.allMatches(compact).length;
   final arabic = _arabicScriptPattern.allMatches(compact).length;
   final devanagari = _devanagariScriptPattern.allMatches(compact).length;
+  final cyrillic = _cyrillicScriptPattern.allMatches(compact).length;
 
   if (kana >= 2 && kana >= hangul) return 'ja';
   if (hangul >= 2 && (hangul / len >= 0.2 || hangul >= han)) return 'ko';
@@ -86,6 +88,7 @@ String classifyScriptBucket(String text) {
   if (han >= 2 && hangul == 0 && kana == 0) return 'mixed-zh';
   if (arabic >= 2 && arabic / len >= 0.2) return 'ar';
   if (devanagari >= 2 && devanagari / len >= 0.2) return 'hi';
+  if (cyrillic >= 2 && cyrillic / len >= 0.2) return 'cyrillic';
   return 'auto';
 }
 
@@ -117,7 +120,15 @@ bool isUntranslatedEcho(
 ) {
   final srcNorm = source.replaceAll(_collapseWsPattern, ' ').trim();
   final dstNorm = translated.replaceAll(_collapseWsPattern, ' ').trim();
-  if (srcNorm.isEmpty || srcNorm != dstNorm) return false;
+  if (srcNorm.isEmpty) return false;
+  if (srcNorm != dstNorm) {
+    // For English target, also discard case-only echoes (e.g. English text
+    // returned unchanged with trivial capitalization differences).
+    if (target == TargetLanguage.en && srcNorm.toLowerCase() == dstNorm.toLowerCase()) {
+      return true;
+    }
+    return false;
+  }
 
   final bucket = classifyScriptBucket(srcNorm);
   switch (bucket) {
@@ -133,7 +144,13 @@ bool isUntranslatedEcho(
       return target != TargetLanguage.ar;
     case 'hi':
       return target != TargetLanguage.hi;
+    case 'cyrillic':
+      return true;
     default:
+      if (target == TargetLanguage.en) {
+        // Exact echo into English means the source was already English (or untranslatable).
+        return true;
+      }
       if (_isNonLatinTarget(target)) {
         final withoutUrls = srcNorm.replaceAll(_urlStripPattern, ' ');
         final latinWords = _latinWordPattern.allMatches(withoutUrls).length;

@@ -20,6 +20,7 @@ enum TranslateProvider {
 }
 
 enum TargetLanguage {
+  en('en', 'en', 'en', 'English'),
   zhCN('zh-CN', 'zh-Hans', 'zh-Hans', 'Simplified Chinese'),
   zhTW('zh-TW', 'zh-Hant', 'zh-Hant', 'Traditional Chinese'),
   ja('ja', 'ja', 'ja', 'Japanese'),
@@ -42,6 +43,10 @@ enum TargetLanguage {
   static TargetLanguage fromId(String? value, {TargetLanguage fallback = TargetLanguage.zhCN}) {
     final normalized = (value ?? '').trim().toLowerCase().replaceAll('_', '-');
     switch (normalized) {
+      case 'en':
+      case 'en-us':
+      case 'en-gb':
+        return TargetLanguage.en;
       case 'zh-tw':
       case 'zh-hant':
         return TargetLanguage.zhTW;
@@ -88,6 +93,7 @@ enum TargetLanguage {
   static TargetLanguage? tryFromLocale(String? locale) {
     final raw = (locale ?? '').trim().toLowerCase().replaceAll('_', '-');
     if (raw.isEmpty) return null;
+    if (raw == 'en' || raw.startsWith('en-')) return TargetLanguage.en;
     if (raw == 'zh' || raw.startsWith('zh-')) {
       if (raw.contains('-tw') ||
           raw.contains('-hk') ||

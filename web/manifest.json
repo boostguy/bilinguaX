@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "BilinguaX",
-  "version": "1.2.37",
+  "version": "1.2.49",
   "description": "Bilingual reader for X posts, YouTube captions, and articles across 10 languages with Google, Bing, and MyMemory (free).",
   "permissions": [
     "storage",
@@ -10,7 +10,6 @@
   "host_permissions": [
     "https://translate.googleapis.com/*",
     "https://edge.microsoft.com/*",
-    "https://api-edge.cognitive.microsofttranslator.com/*",
     "https://api.mymemory.translated.net/*"
   ],
   "background": {

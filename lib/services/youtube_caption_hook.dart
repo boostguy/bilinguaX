@@ -1,7 +1,8 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:js_interop';
-import 'dart:js_interop_unsafe';
 import 'package:web/web.dart' as web;
+import '../core/chrome_api.dart';
 import '../core/dom_filter.dart';
 import '../core/logger.dart';
 import '../models/bilinguax_config.dart';
@@ -53,7 +54,7 @@ class YouTubeCaptionHook {
   JSFunction? _keydownListener;
   JSFunction? _ccClickListener;
 
-  final Map<String, String> _cache = <String, String>{};
+  final LinkedHashMap<String, String> _cache = LinkedHashMap<String, String>();
   final Set<String> _inFlightKeys = <String>{};
   final Map<String, int> _failedAtMs = <String, int>{};
   static const int _retryCooldownMs = 2000;
@@ -63,11 +64,18 @@ class YouTubeCaptionHook {
   String _loadingTimedTextUrl = '';
   int _generation = 0;
 
+  String? _getCache(String key) {
+    final value = _cache.remove(key);
+    if (value != null) _cache[key] = value;
+    return value;
+  }
+
   void _putCache(String key, String value) {
-    if (_cache.length >= _maxCacheEntries) {
+    _cache.remove(key);
+    _cache[key] = value;
+    while (_cache.length > _maxCacheEntries) {
       _cache.remove(_cache.keys.first);
     }
-    _cache[key] = value;
   }
 
   String _cacheKey(BilinguaXConfig config, String text) {
@@ -420,41 +428,24 @@ class YouTubeCaptionHook {
     if (video == null) return const <YtCaptionCue>[];
     final out = <YtCaptionCue>[];
     try {
-      final tracksAny = (video as JSObject).getProperty<JSAny?>('textTracks'.toJS);
-      if (tracksAny == null || !tracksAny.isA<JSObject>()) return out;
-      final tracks = tracksAny as JSObject;
-      final trackCountAny = tracks.getProperty<JSAny?>('length'.toJS);
-      final trackCount = (trackCountAny != null && trackCountAny.isA<JSNumber>())
-          ? (trackCountAny as JSNumber).toDartInt
-          : 0;
+      final tracks = JsProps.readObject(video as JSObject, 'textTracks');
+      if (tracks == null) return out;
+      final trackCount = JsProps.readInt(tracks, 'length');
       for (var t = 0; t < trackCount; t++) {
-        final trackAny = tracks.getProperty<JSAny?>(t.toJS);
-        if (trackAny == null || !trackAny.isA<JSObject>()) continue;
-        final cuesAny = (trackAny as JSObject).getProperty<JSAny?>('cues'.toJS);
-        if (cuesAny == null || !cuesAny.isA<JSObject>()) continue;
-        final cuesObj = cuesAny as JSObject;
-        final lenAny = cuesObj.getProperty<JSAny?>('length'.toJS);
-        final len = (lenAny != null && lenAny.isA<JSNumber>())
-            ? (lenAny as JSNumber).toDartInt
-            : 0;
+        final track = JsProps.readObject(tracks, '$t');
+        if (track == null) continue;
+        final cuesObj = JsProps.readObject(track, 'cues');
+        if (cuesObj == null) continue;
+        final len = JsProps.readInt(cuesObj, 'length');
         if (len == 0) continue;
         for (var i = 0; i < len; i++) {
-          final cAny = cuesObj.getProperty<JSAny?>(i.toJS);
-          if (cAny == null || !cAny.isA<JSObject>()) continue;
-          final c = cAny as JSObject;
-          final textAny = c.getProperty<JSAny?>('text'.toJS);
-          final startAny = c.getProperty<JSAny?>('startTime'.toJS);
-          final endAny = c.getProperty<JSAny?>('endTime'.toJS);
-          final text = (textAny != null && textAny.isA<JSString>())
-              ? normalizeYouTubeCaptionText((textAny as JSString).toDart)
-              : '';
+          final c = JsProps.readObject(cuesObj, '$i');
+          if (c == null) continue;
+          final text = normalizeYouTubeCaptionText(JsProps.readString(c, 'text'));
           if (text.isEmpty) continue;
-          final start = (startAny != null && startAny.isA<JSNumber>())
-              ? (startAny as JSNumber).toDartDouble
-              : 0.0;
-          final end = (endAny != null && endAny.isA<JSNumber>())
-              ? (endAny as JSNumber).toDartDouble
-              : start + 2.5;
+          final start = JsProps.readDouble(c, 'startTime');
+          final rawEnd = JsProps.readDouble(c, 'endTime');
+          final end = rawEnd > start ? rawEnd : start + 2.5;
           out.add(YtCaptionCue(startTime: start, endTime: end, text: text));
         }
         if (out.isNotEmpty) break;
@@ -634,7 +625,7 @@ class YouTubeCaptionHook {
       if (captionsText == null) continue;
       final origText = _readCaptionText(captionsText);
       if (origText.isEmpty) continue;
-      final cached = _cache[_cacheKey(config, origText)];
+      final cached = _getCache(_cacheKey(config, origText));
       if (cached != null && cached.isNotEmpty) {
         win.setAttribute(_lastTextAttr, origText);
         win.removeAttribute(_pendingAttr);
@@ -793,7 +784,7 @@ class YouTubeCaptionHook {
       }
 
       win.setAttribute(_lastTextAttr, origText);
-      final cached = _cache[cacheKey];
+      final cached = _getCache(cacheKey);
       if (cached != null && cached.isNotEmpty) {
         win.removeAttribute(_pendingAttr);
         _renderSubtitle(win, origText, cached);

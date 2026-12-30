@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 import 'package:web/web.dart' as web;
+import '../core/chrome_api.dart';
 import '../core/dom_filter.dart';
 import '../core/logger.dart';
 import '../models/bilinguax_config.dart';
+import 'caption_normalizer.dart';
 
 typedef TranslateCueCallback = Future<String?> Function(String text);
 typedef TranslateBatchCueCallback = Future<List<String?>?> Function(List<String> texts);
@@ -33,9 +36,8 @@ class _PrefetchItem {
 /// `video::cue(.bilinguax-zh)`), preserving auto-positioning, fullscreen, and PiP.
 /// Falls back to a floating overlay only for `hidden` tracks.
 ///
-/// Uses a chunked 5-cue lookahead prefetch batcher with an in-memory cache and
-/// in-flight deduplication so subtitles stay ready ahead of playback on slow
-/// network connections.
+/// Uses a chunked 5-cue lookahead prefetch batcher with an LRU in-memory cache
+/// and in-flight deduplication so subtitles stay ready ahead of playback.
 class VideoCaptionHook {
   VideoCaptionHook({
     required this.getConfig,
@@ -61,125 +63,36 @@ class VideoCaptionHook {
   static const int _maxCacheEntries = 300;
   static final RegExp _vttTagPattern = RegExp(r'<[^>]+>');
   static final RegExp _whitespacePattern = RegExp(r'\s+');
-  static final RegExp _upperLetterPattern = RegExp(r'[A-Z]');
-  static final RegExp _lowerLetterPattern = RegExp(r'[a-z]');
-  static final RegExp _alphaWordPattern = RegExp(r"[A-Za-z]+(?:'[A-Za-z]+)?");
-  static final RegExp _vttTagSplitPattern = RegExp(r'(<[^>]+>)');
-  static const Set<String> _preservedAcronyms = {
-    'CNN',
-    'BBC',
-    'NBC',
-    'CBS',
-    'ABC',
-    'FOX',
-    'MSNBC',
-    'CNBC',
-    'HBO',
-    'ESPN',
-    'NPR',
-    'PBS',
-    'FBI',
-    'CIA',
-    'NSA',
-    'DOJ',
-    'DHS',
-    'FDA',
-    'EPA',
-    'FCC',
-    'SEC',
-    'IRS',
-    'GDP',
-    'CEO',
-    'CFO',
-    'CTO',
-    'COO',
-    'VIP',
-    'NYC',
-    'USA',
-    'UK',
-    'EU',
-    'UN',
-    'NATO',
-    'WHO',
-    'IMF',
-    'NASA',
-    'SWAT',
-    'NYPD',
-    'LAPD',
-    'AI',
-    'API',
-    'SDK',
-    'CLI',
-    'UI',
-    'UX',
-    'URL',
-    'HTTP',
-    'HTTPS',
-    'HTML',
-    'CSS',
-    'JSON',
-    'SQL',
-    'CPU',
-    'GPU',
-    'RAM',
-    'USB',
-    'PDF',
-    'GPS',
-    'TV',
-    'DVD',
-    'HD',
-    'RIP',
-    'FAQ',
-    'ETA',
-    'DIY',
-    'ASAP',
-    'FYI',
-    'LOL',
-    'OMG',
-  };
 
-  final Map<String, String> _cache = <String, String>{};
+  final LinkedHashMap<String, String> _cache = LinkedHashMap<String, String>();
   final Set<String> _inFlightKeys = <String>{};
   int _generation = 0;
 
+  static bool isAllCapsCaption(String plainText) =>
+      CaptionNormalizer.isAllCapsCaption(plainText);
+
+  static String normalizeCaptionCase(String text) =>
+      CaptionNormalizer.normalizeCaptionCase(text);
+
+  static String normalizeVttCueCase(String raw) =>
+      CaptionNormalizer.normalizeVttCueCase(raw);
+
+  String? _getCache(String key) {
+    final value = _cache.remove(key);
+    if (value != null) _cache[key] = value;
+    return value;
+  }
+
   void _putCache(String key, String value) {
-    if (_cache.length >= _maxCacheEntries) {
+    _cache.remove(key);
+    _cache[key] = value;
+    while (_cache.length > _maxCacheEntries) {
       _cache.remove(_cache.keys.first);
     }
-    _cache[key] = value;
   }
 
   String _cacheKey(BilinguaXConfig config, String cleanText) {
     return '${config.provider.id}::${config.targetLanguage.id}::$cleanText';
-  }
-
-  String _readString(JSObject obj, String prop) {
-    final val = obj.getProperty<JSAny?>(prop.toJS);
-    if (val != null && val.isA<JSString>()) {
-      return (val as JSString).toDart;
-    }
-    return '';
-  }
-
-  int _readInt(JSObject obj, String prop) {
-    final val = obj.getProperty<JSAny?>(prop.toJS);
-    if (val != null && val.isA<JSNumber>()) {
-      return (val as JSNumber).toDartInt;
-    }
-    return 0;
-  }
-
-  double _readDouble(JSObject obj, String prop) {
-    final val = obj.getProperty<JSAny?>(prop.toJS);
-    if (val != null && val.isA<JSNumber>()) {
-      return (val as JSNumber).toDartDouble;
-    }
-    return 0.0;
-  }
-
-  bool _readBool(JSObject obj, String prop) {
-    final val = obj.getProperty<JSAny?>(prop.toJS);
-    return val != null && val.isA<JSBoolean>() && (val as JSBoolean).toDart;
   }
 
   String _stripVttMarkup(String raw) {
@@ -187,135 +100,6 @@ class VideoCaptionHook {
         .replaceAll(_vttTagPattern, '')
         .replaceAll(_whitespacePattern, ' ')
         .trim();
-  }
-
-  /// Returns true when [plainText] is written entirely in uppercase ASCII
-  /// letters (excluding standalone short acronyms like `"OK"` or `"TV"`).
-  static bool isAllCapsCaption(String plainText) {
-    if (_lowerLetterPattern.hasMatch(plainText)) return false;
-    final upperCount = _upperLetterPattern.allMatches(plainText).length;
-    if (upperCount < 4) return false;
-    final words = _alphaWordPattern.allMatches(plainText).toList();
-    if (words.isEmpty) return false;
-    if (words.length == 1) {
-      final only = words.first.group(0)!.toUpperCase();
-      if (_preservedAcronyms.contains(only) || upperCount < 5) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  static String _sentenceCaseSegment(
-    String segment, {
-    required bool startAtSentence,
-  }) {
-    final chars = segment.toLowerCase().split('');
-    var capNext = startAtSentence;
-    var i = 0;
-
-    while (i < chars.length) {
-      final ch = segment[i];
-      if (ch == '.' || ch == '!' || ch == '?' || ch == '\n') {
-        capNext = true;
-        i++;
-        continue;
-      }
-      if (ch == '—' || ch == '–') {
-        capNext = true;
-        i++;
-        continue;
-      }
-      if (ch == '>' && i + 1 < segment.length && segment[i + 1] == '>') {
-        capNext = true;
-        i += 2;
-        continue;
-      }
-
-      final code = ch.codeUnitAt(0);
-      final isLetter = (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
-      if (isLetter) {
-        var end = i;
-        while (end < segment.length) {
-          final c = segment.codeUnitAt(end);
-          if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) {
-            end++;
-          } else {
-            break;
-          }
-        }
-        final wordUpper = segment.substring(i, end).toUpperCase();
-        final prevChar = i > 0 ? segment[i - 1] : '';
-        final nextChar = end < segment.length ? segment[end] : '';
-        final isPronounI = wordUpper == 'I' &&
-            prevChar != "'" &&
-            (nextChar.isEmpty ||
-                nextChar == ' ' ||
-                nextChar == "'" ||
-                nextChar == ',' ||
-                nextChar == '.' ||
-                nextChar == '!' ||
-                nextChar == '?' ||
-                nextChar == '\n');
-
-        if (_preservedAcronyms.contains(wordUpper)) {
-          for (var k = i; k < end; k++) {
-            chars[k] = wordUpper[k - i];
-          }
-          capNext = false;
-        } else if (isPronounI) {
-          chars[i] = 'I';
-          capNext = false;
-        } else if (capNext) {
-          chars[i] = segment[i].toUpperCase();
-          capNext = false;
-        }
-        i = end;
-        continue;
-      }
-      i++;
-    }
-    return chars.join();
-  }
-
-  /// Converts ALL-CAPS plain caption text into readable sentence case,
-  /// preserving common acronyms (`CNN`, `FBI`, `USA`, ...) and pronoun `I`.
-  /// Leaves mixed-case captions untouched.
-  static String normalizeCaptionCase(String text) {
-    if (!isAllCapsCaption(text)) return text;
-    return _sentenceCaseSegment(text, startAtSentence: true);
-  }
-
-  /// Converts ALL-CAPS text inside raw WebVTT cues while keeping inline tags
-  /// (such as `<X-word-ms ...>` and their `character_ranges=`) intact.
-  static String normalizeVttCueCase(String raw) {
-    final plain = raw.replaceAll(_vttTagPattern, '');
-    if (!isAllCapsCaption(plain)) return raw;
-
-    final out = StringBuffer();
-    var sentenceStart = true;
-    var cursor = 0;
-    for (final match in _vttTagSplitPattern.allMatches(raw)) {
-      if (match.start > cursor) {
-        final seg = raw.substring(cursor, match.start);
-        final normalized =
-            _sentenceCaseSegment(seg, startAtSentence: sentenceStart);
-        out.write(normalized);
-        final trimmed = seg.trimRight();
-        if (trimmed.isNotEmpty) {
-          final last = trimmed[trimmed.length - 1];
-          sentenceStart = last == '.' || last == '!' || last == '?' || last == '\n';
-        }
-      }
-      out.write(match.group(0));
-      cursor = match.end;
-    }
-    if (cursor < raw.length) {
-      out.write(
-        _sentenceCaseSegment(raw.substring(cursor), startAtSentence: sentenceStart),
-      );
-    }
-    return out.toString();
   }
 
   String _escapeVttText(String raw) {
@@ -339,10 +123,10 @@ class VideoCaptionHook {
   void _applyCueTranslation(JSObject cue, String origRaw, String translatedText) {
     final cleanZh = translatedText.trim();
     if (cleanZh.isEmpty) return;
-    final currentRaw = _readString(cue, 'text');
+    final currentRaw = JsProps.readString(cue, 'text');
     if (currentRaw.contains(_cueOpenTag)) return;
 
-    if (_readString(cue, _origCueProp).isEmpty) {
+    if (JsProps.readString(cue, _origCueProp).isEmpty) {
       cue.setProperty(_origCueProp.toJS, origRaw.toJS);
     }
     final displayRaw = normalizeVttCueCase(origRaw);
@@ -358,7 +142,9 @@ class VideoCaptionHook {
   }
 
   void _hideOverlay(web.Element video) {
-    video.removeAttribute(_lastCueAttr);
+    if (video.hasAttribute(_lastCueAttr)) {
+      video.removeAttribute(_lastCueAttr);
+    }
     _getOverlay(video)?.remove();
   }
 
@@ -398,12 +184,11 @@ class VideoCaptionHook {
 
   void _restoreCueList(JSObject? cueList) {
     if (cueList == null) return;
-    final cueCount = _readInt(cueList, 'length');
+    final cueCount = JsProps.readInt(cueList, 'length');
     for (var j = 0; j < cueCount; j++) {
-      final cueAny = cueList.getProperty<JSAny?>(j.toJS);
-      if (cueAny == null || !cueAny.isA<JSObject>()) continue;
-      final cue = cueAny as JSObject;
-      final orig = _readString(cue, _origCueProp);
+      final cue = JsProps.readObject(cueList, '$j');
+      if (cue == null) continue;
+      final orig = JsProps.readString(cue, _origCueProp);
       if (orig.isNotEmpty) {
         cue.setProperty('text'.toJS, orig.toJS);
         cue.setProperty(_origCueProp.toJS, null);
@@ -413,33 +198,29 @@ class VideoCaptionHook {
   }
 
   int _findStartCueIndex(JSObject cues, double currentTime, JSObject? activeCues) {
-    final total = _readInt(cues, 'length');
+    final total = JsProps.readInt(cues, 'length');
     if (total == 0) return -1;
 
-    // Prefer matching the first active cue directly when available.
-    if (activeCues != null && _readInt(activeCues, 'length') > 0) {
-      final firstActiveAny = activeCues.getProperty<JSAny?>(0.toJS);
-      if (firstActiveAny != null && firstActiveAny.isA<JSObject>()) {
-        final firstActive = firstActiveAny as JSObject;
-        final activeStart = _readDouble(firstActive, 'startTime');
-        final activeText = _readString(firstActive, 'text');
+    if (activeCues != null && JsProps.readInt(activeCues, 'length') > 0) {
+      final firstActive = JsProps.readObject(activeCues, '0');
+      if (firstActive != null) {
+        final activeStart = JsProps.readDouble(firstActive, 'startTime');
+        final activeText = JsProps.readString(firstActive, 'text');
         for (var i = 0; i < total; i++) {
-          final cAny = cues.getProperty<JSAny?>(i.toJS);
-          if (cAny == null || !cAny.isA<JSObject>()) continue;
-          final c = cAny as JSObject;
-          if (_readDouble(c, 'startTime') == activeStart && _readString(c, 'text') == activeText) {
+          final c = JsProps.readObject(cues, '$i');
+          if (c == null) continue;
+          if (JsProps.readDouble(c, 'startTime') == activeStart &&
+              JsProps.readString(c, 'text') == activeText) {
             return i;
           }
         }
       }
     }
 
-    // Fallback to playback timestamp (covers pre-loading and seeks).
     for (var i = 0; i < total; i++) {
-      final cAny = cues.getProperty<JSAny?>(i.toJS);
-      if (cAny == null || !cAny.isA<JSObject>()) continue;
-      final endTime = _readDouble(cAny as JSObject, 'endTime');
-      if (endTime >= currentTime) {
+      final c = JsProps.readObject(cues, '$i');
+      if (c == null) continue;
+      if (JsProps.readDouble(c, 'endTime') >= currentTime) {
         return i;
       }
     }
@@ -452,7 +233,6 @@ class VideoCaptionHook {
     if (!config.enabled) return;
 
     final gen = _generation;
-    // Deduplicate identical cue texts inside the same batch request.
     final uniqueTexts = <String>[];
     final keyToIndex = <String, int>{};
     for (final item in items) {
@@ -462,7 +242,7 @@ class VideoCaptionHook {
       }
       _inFlightKeys.add(item.cacheKey);
       if (item.injectCue) {
-        if (_readString(item.cue, _origCueProp).isEmpty) {
+        if (JsProps.readString(item.cue, _origCueProp).isEmpty) {
           item.cue.setProperty(_origCueProp.toJS, item.origRaw.toJS);
         }
         item.cue.setProperty(_pendingCueProp.toJS, true.toJS);
@@ -510,9 +290,6 @@ class VideoCaptionHook {
     }
   }
 
-  /// Ensures the active cue is ready immediately and prefetches up to
-  /// [prefetchCount] (5) upcoming cues in a single batched call so slow
-  /// network connections stay ahead of video playback.
   void _prefetchUpcomingCues(
     web.Element video,
     JSObject track,
@@ -522,35 +299,32 @@ class VideoCaptionHook {
     final config = getConfig();
     if (!config.enabled || !isContextValid()) return;
 
-    final cuesAny = track.getProperty<JSAny?>('cues'.toJS);
-    if (cuesAny == null || !cuesAny.isA<JSObject>()) return;
-    final cues = cuesAny as JSObject;
-    final total = _readInt(cues, 'length');
+    final cues = JsProps.readObject(track, 'cues');
+    if (cues == null) return;
+    final total = JsProps.readInt(cues, 'length');
     if (total == 0) return;
 
-    final currentTime = _readDouble(video as JSObject, 'currentTime');
+    final currentTime = JsProps.readDouble(video as JSObject, 'currentTime');
     final startIdx = _findStartCueIndex(cues, currentTime, activeCues);
     if (startIdx < 0) return;
 
-    // Inspect the lookahead window to decide whether to trigger a batch refill.
     var missingInWindow = 0;
     var activeNeedsFetch = false;
     final windowEnd = (startIdx + prefetchCount).clamp(0, total);
 
     for (var i = startIdx; i < windowEnd; i++) {
-      final cueAny = cues.getProperty<JSAny?>(i.toJS);
-      if (cueAny == null || !cueAny.isA<JSObject>()) continue;
-      final cue = cueAny as JSObject;
-      final currentRaw = _readString(cue, 'text');
+      final cue = JsProps.readObject(cues, '$i');
+      if (cue == null) continue;
+      final currentRaw = JsProps.readString(cue, 'text');
       if (isShowing && currentRaw.contains(_cueOpenTag)) continue;
 
-      final savedOrig = _readString(cue, _origCueProp);
+      final savedOrig = JsProps.readString(cue, _origCueProp);
       final origRaw = savedOrig.isNotEmpty ? savedOrig : currentRaw;
       final cleanText = normalizeCaptionCase(_stripVttMarkup(origRaw));
       if (!_isCueEligible(cleanText, config)) continue;
 
       final key = _cacheKey(config, cleanText);
-      final cached = _cache[key];
+      final cached = _getCache(key);
       if (cached != null) {
         if (isShowing) _applyCueTranslation(cue, origRaw, cached);
         continue;
@@ -565,23 +339,21 @@ class VideoCaptionHook {
       return;
     }
 
-    // Collect up to [prefetchCount] untranslated cues starting from startIdx.
     final batch = <_PrefetchItem>[];
     for (var i = startIdx; i < total && batch.length < prefetchCount; i++) {
-      final cueAny = cues.getProperty<JSAny?>(i.toJS);
-      if (cueAny == null || !cueAny.isA<JSObject>()) continue;
-      final cue = cueAny as JSObject;
-      final currentRaw = _readString(cue, 'text');
+      final cue = JsProps.readObject(cues, '$i');
+      if (cue == null) continue;
+      final currentRaw = JsProps.readString(cue, 'text');
       if (isShowing && currentRaw.contains(_cueOpenTag)) continue;
-      if (_readBool(cue, _pendingCueProp)) continue;
+      if (JsProps.readBool(cue, _pendingCueProp)) continue;
 
-      final savedOrig = _readString(cue, _origCueProp);
+      final savedOrig = JsProps.readString(cue, _origCueProp);
       final origRaw = savedOrig.isNotEmpty ? savedOrig : currentRaw;
       final cleanText = normalizeCaptionCase(_stripVttMarkup(origRaw));
       if (!_isCueEligible(cleanText, config)) continue;
 
       final key = _cacheKey(config, cleanText);
-      final cached = _cache[key];
+      final cached = _getCache(key);
       if (cached != null) {
         if (isShowing) _applyCueTranslation(cue, origRaw, cached);
         continue;
@@ -609,18 +381,18 @@ class VideoCaptionHook {
     final config = getConfig();
     if (!config.enabled) return;
 
-    final currentRaw = _readString(cue, 'text');
-    if (currentRaw.contains(_cueOpenTag) || _readBool(cue, _pendingCueProp)) {
+    final currentRaw = JsProps.readString(cue, 'text');
+    if (currentRaw.contains(_cueOpenTag) || JsProps.readBool(cue, _pendingCueProp)) {
       return;
     }
 
-    final savedOrig = _readString(cue, _origCueProp);
+    final savedOrig = JsProps.readString(cue, _origCueProp);
     final origRaw = savedOrig.isNotEmpty ? savedOrig : currentRaw;
     final cleanText = normalizeCaptionCase(_stripVttMarkup(origRaw));
     if (!_isCueEligible(cleanText, config)) return;
 
     final key = _cacheKey(config, cleanText);
-    final cached = _cache[key];
+    final cached = _getCache(key);
     if (cached != null) {
       _applyCueTranslation(cue, origRaw, cached);
       return;
@@ -646,29 +418,28 @@ class VideoCaptionHook {
     if (!isContextValid()) return;
     final config = getConfig();
     if (!config.enabled) {
-      _hideOverlay(video);
+      if (video.hasAttribute(_lastCueAttr)) {
+        _hideOverlay(video);
+      }
       return;
     }
 
-    final count = _readInt(tracksObj, 'length');
+    final count = JsProps.readInt(tracksObj, 'length');
     final hiddenFallbackLines = <String>[];
     var hasShowingCue = false;
 
     for (var i = 0; i < count; i++) {
-      final trackAny = tracksObj.getProperty<JSAny?>(i.toJS);
-      if (trackAny == null || !trackAny.isA<JSObject>()) continue;
-      final track = trackAny as JSObject;
-      final kind = _readString(track, 'kind');
+      final track = JsProps.readObject(tracksObj, '$i');
+      if (track == null) continue;
+      final kind = JsProps.readString(track, 'kind');
       if (kind != 'captions' && kind != 'subtitles') continue;
 
-      final mode = _readString(track, 'mode');
+      final mode = JsProps.readString(track, 'mode');
       if (mode == 'disabled') continue;
 
-      final activeAny = track.getProperty<JSAny?>('activeCues'.toJS);
-      final activeCues = activeAny != null && activeAny.isA<JSObject>() ? activeAny as JSObject : null;
-      final cueCount = activeCues != null ? _readInt(activeCues, 'length') : 0;
+      final activeCues = JsProps.readObject(track, 'activeCues');
+      final cueCount = activeCues != null ? JsProps.readInt(activeCues, 'length') : 0;
 
-      // Kick off lookahead prefetch (up to 5 upcoming cues in one batched request).
       _prefetchUpcomingCues(
         video,
         track,
@@ -681,20 +452,17 @@ class VideoCaptionHook {
       if (mode == 'showing') {
         if (cueCount > 0) hasShowingCue = true;
         for (var j = 0; j < cueCount; j++) {
-          final cueAny = activeCues.getProperty<JSAny?>(j.toJS);
-          if (cueAny == null || !cueAny.isA<JSObject>()) continue;
-          unawaited(_injectNativeCueTranslation(cueAny as JSObject));
+          final cue = JsProps.readObject(activeCues, '$j');
+          if (cue == null) continue;
+          unawaited(_injectNativeCueTranslation(cue));
         }
         continue;
       }
 
-      // Fallback only for tracks set to 'hidden' where browser doesn't paint ::cue.
       for (var j = 0; j < cueCount; j++) {
-        final cueAny = activeCues.getProperty<JSAny?>(j.toJS);
-        if (cueAny == null || !cueAny.isA<JSObject>()) continue;
-        final text = normalizeCaptionCase(
-          _stripVttMarkup(_readString(cueAny as JSObject, 'text')),
-        );
+        final cue = JsProps.readObject(activeCues, '$j');
+        if (cue == null) continue;
+        final text = normalizeCaptionCase(_stripVttMarkup(JsProps.readString(cue, 'text')));
         if (text.isNotEmpty && !hiddenFallbackLines.contains(text)) {
           hiddenFallbackLines.add(text);
         }
@@ -717,7 +485,7 @@ class VideoCaptionHook {
 
     video.setAttribute(_lastCueAttr, activeText);
     final key = _cacheKey(config, activeText);
-    final cached = _cache[key];
+    final cached = _getCache(key);
     if (cached != null) {
       _showOverlay(video, cached);
       return;
@@ -738,22 +506,20 @@ class VideoCaptionHook {
   }
 
   void _attachTrackListeners(web.Element video, JSObject tracksObj) {
-    final count = _readInt(tracksObj, 'length');
+    final count = JsProps.readInt(tracksObj, 'length');
     for (var i = 0; i < count; i++) {
-      final trackAny = tracksObj.getProperty<JSAny?>(i.toJS);
-      if (trackAny == null || !trackAny.isA<JSObject>()) continue;
-      final track = trackAny as JSObject;
+      final track = JsProps.readObject(tracksObj, '$i');
+      if (track == null) continue;
 
-      if (_readBool(track, '__bilinguaxHooked')) continue;
+      if (JsProps.readBool(track, '__bilinguaxHooked')) continue;
       track.setProperty('__bilinguaxHooked'.toJS, true.toJS);
 
-      final kind = _readString(track, 'kind');
-      final label = _readString(track, 'label');
-      final lang = _readString(track, 'language');
-      final mode = _readString(track, 'mode');
-      final cuesAny = track.getProperty<JSAny?>('cues'.toJS);
-      final cuesLen =
-          cuesAny != null && cuesAny.isA<JSObject>() ? _readInt(cuesAny as JSObject, 'length') : 0;
+      final kind = JsProps.readString(track, 'kind');
+      final label = JsProps.readString(track, 'label');
+      final lang = JsProps.readString(track, 'language');
+      final mode = JsProps.readString(track, 'mode');
+      final cuesObj = JsProps.readObject(track, 'cues');
+      final cuesLen = cuesObj != null ? JsProps.readInt(cuesObj, 'length') : 0;
 
       BilinguaXLogger.info(
         'video',
@@ -763,6 +529,7 @@ class VideoCaptionHook {
       (track as web.EventTarget).addEventListener(
         'cuechange',
         ((web.Event _event) {
+          if (!getConfig().enabled) return;
           unawaited(_syncVideoCue(video, tracksObj));
         }).toJS,
       );
@@ -778,15 +545,14 @@ class VideoCaptionHook {
       if (video is! web.Element) continue;
       final videoJs = video as JSObject;
 
-      final tracksAny = videoJs.getProperty<JSAny?>('textTracks'.toJS);
-      if (tracksAny == null || !tracksAny.isA<JSObject>()) continue;
-      final tracksObj = tracksAny as JSObject;
+      final tracksObj = JsProps.readObject(videoJs, 'textTracks');
+      if (tracksObj == null) continue;
 
       if (video.getAttribute(_videoHookedAttr) != 'true') {
         video.setAttribute(_videoHookedAttr, 'true');
 
-        final trackCount = _readInt(tracksObj, 'length');
-        final readyState = _readInt(videoJs, 'readyState');
+        final trackCount = JsProps.readInt(tracksObj, 'length');
+        final readyState = JsProps.readInt(videoJs, 'readyState');
         BilinguaXLogger.info(
           'video',
           'Attached to video[$i]: textTracks=$trackCount readyState=$readyState',
@@ -795,6 +561,7 @@ class VideoCaptionHook {
         (tracksObj as web.EventTarget).addEventListener(
           'addtrack',
           ((web.Event _event) {
+            if (!getConfig().enabled) return;
             BilinguaXLogger.info('video', 'textTrack added dynamically on video[$i]');
             _attachTrackListeners(video, tracksObj);
             unawaited(_syncVideoCue(video, tracksObj));
@@ -804,12 +571,14 @@ class VideoCaptionHook {
         video.addEventListener(
           'timeupdate',
           ((web.Event _event) {
+            if (!getConfig().enabled) return;
             unawaited(_syncVideoCue(video, tracksObj));
           }).toJS,
         );
         video.addEventListener(
           'seeked',
           ((web.Event _event) {
+            if (!getConfig().enabled) return;
             unawaited(_syncVideoCue(video, tracksObj));
           }).toJS,
         );
@@ -829,21 +598,15 @@ class VideoCaptionHook {
       if (video is! web.Element) continue;
       video.removeAttribute(_lastCueAttr);
 
-      final tracksAny = (video as JSObject).getProperty<JSAny?>('textTracks'.toJS);
-      if (tracksAny == null || !tracksAny.isA<JSObject>()) continue;
-      final tracksObj = tracksAny as JSObject;
-      final trackCount = _readInt(tracksObj, 'length');
+      final tracksObj = JsProps.readObject(video as JSObject, 'textTracks');
+      if (tracksObj == null) continue;
+      final trackCount = JsProps.readInt(tracksObj, 'length');
 
       for (var t = 0; t < trackCount; t++) {
-        final trackAny = tracksObj.getProperty<JSAny?>(t.toJS);
-        if (trackAny == null || !trackAny.isA<JSObject>()) continue;
-        final track = trackAny as JSObject;
-        final cuesAny = track.getProperty<JSAny?>('cues'.toJS);
-        final activeAny = track.getProperty<JSAny?>('activeCues'.toJS);
-        _restoreCueList(cuesAny != null && cuesAny.isA<JSObject>() ? cuesAny as JSObject : null);
-        _restoreCueList(
-          activeAny != null && activeAny.isA<JSObject>() ? activeAny as JSObject : null,
-        );
+        final track = JsProps.readObject(tracksObj, '$t');
+        if (track == null) continue;
+        _restoreCueList(JsProps.readObject(track, 'cues'));
+        _restoreCueList(JsProps.readObject(track, 'activeCues'));
       }
     }
     final overlays = document.querySelectorAll('.$overlayClass');

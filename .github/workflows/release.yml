@@ -33,6 +33,9 @@ jobs:
       - name: Analyze Dart code
         run: dart analyze
 
+      - name: Run unit tests
+        run: dart run test/unit_test.dart
+
       - name: Determine release version & tag
         id: meta
         env:

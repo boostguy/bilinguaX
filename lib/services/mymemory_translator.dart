@@ -5,7 +5,7 @@ import '../models/bilinguax_config.dart';
 import 'translator.dart';
 
 /// MyMemory free translation client targeting the selected [TargetLanguage]
-/// (`zh-CN`, `zh-TW`, `ja`, `ko`, `es`, `fr`, `de`, `pt`, `ar`, or `hi`).
+/// (`en`, `zh-CN`, `zh-TW`, `ja`, `ko`, `es`, `fr`, `de`, `pt`, `ar`, or `hi`).
 /// Requires no API key. Prefers neural machine translation matches (`created-by: MT!`)
 /// over crowd-sourced public translation memory entries to avoid noisy matches.
 class MyMemoryTranslator implements TranslatorService {

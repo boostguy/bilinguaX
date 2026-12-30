@@ -8,10 +8,16 @@ MANIFEST := web/manifest.json
 NAME     := bilinguaX
 CHROME   ?= $(if $(filter Darwin,$(shell uname -s)),/Applications/Google Chrome.app/Contents/MacOS/Google Chrome,google-chrome)
 
-.PHONY: help build crx zip clean
+.PHONY: help analyze test build crx zip clean
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-8s %s\n", $$1, $$2}'
+
+analyze: ## Run Dart static analysis
+	dart analyze
+
+test: ## Run pure-Dart unit tests
+	dart run test/unit_test.dart
 
 build: ## Compile Dart 3 bundles into dist/ and bump manifest patch version
 	@set -euo pipefail; \
@@ -26,7 +32,7 @@ build: ## Compile Dart 3 bundles into dist/ and bump manifest patch version
 	next=$$(echo "$$cur" | awk -F. -v OFS=. '{ if (NF == 0 || $$NF !~ /^[0-9]+$$/) exit 1; $$NF = $$NF + 1; print }'); \
 	test -n "$$next" || { echo "Error: Invalid manifest version \"$$cur\"" >&2; exit 1; }; \
 	tmp=$$(mktemp); \
-	sed "s/\"version\":[[:space:]]*\"$$cur\"/\"version\": \"$$next\"/" "$(MANIFEST)" > "$$tmp" && mv "$$tmp" "$(MANIFEST)"; \
+	sed "s/\"version\":[[:space:]]*\"$$cur\"/\"version\": \"$$next\"/" "$(MANIFEST)" > "$$tmp" && chmod 644 "$$tmp" && mv "$$tmp" "$(MANIFEST)"; \
 	cp "$(MANIFEST)" "$(DIST)/manifest.json"; \
 	cp web/popup.html web/popup.css web/content_styles.css "$(DIST)/"; \
 	for s in 16 48 128; do \

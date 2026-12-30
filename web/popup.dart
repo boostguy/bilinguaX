@@ -1,24 +1,10 @@
 import 'dart:async';
 import 'dart:js_interop';
+import 'package:bilinguax/core/chrome_api.dart';
 import 'package:bilinguax/core/logger.dart';
 import 'package:bilinguax/core/system_locale.dart';
 import 'package:bilinguax/models/bilinguax_config.dart';
 import 'package:web/web.dart' as web;
-
-@JS('chrome.storage.sync.get')
-external JSPromise<JSObject?> _storageGet(JSAny? defaults);
-
-@JS('chrome.storage.sync.set')
-external JSPromise<JSAny?> _storageSet(JSAny? data);
-
-@JS('chrome.runtime.sendMessage')
-external JSPromise<JSAny?> _runtimeSendMessage(JSAny? payload);
-
-@JS('chrome.tabs.query')
-external JSPromise<JSArray<JSObject>> _tabsQuery(JSAny? queryInfo);
-
-@JS('chrome.tabs.sendMessage')
-external JSPromise<JSAny?> _tabsSendMessage(int tabId, JSAny? message);
 
 class _ActiveTabInfo {
   const _ActiveTabInfo({required this.id, required this.hostname});
@@ -28,7 +14,7 @@ class _ActiveTabInfo {
 
 Future<_ActiveTabInfo?> _getActiveTab() async {
   try {
-    final tabs = (await _tabsQuery({'active': true, 'currentWindow': true}.jsify()).toDart).toDart;
+    final tabs = await ChromeApi.queryTabs({'active': true, 'currentWindow': true});
     if (tabs.isNotEmpty) {
       final tabMap = tabs.first.dartify();
       if (tabMap is Map && tabMap['id'] is int) {
@@ -62,6 +48,8 @@ Future<void> main() async {
   final saveRulesBtn = web.document.getElementById('saveRulesBtn') as web.HTMLButtonElement;
   final actionButton = web.document.getElementById('actionButton') as web.HTMLButtonElement;
   final statusText = web.document.getElementById('statusText') as web.HTMLElement;
+  final reloadBanner = web.document.getElementById('reloadBanner') as web.HTMLElement;
+  final reloadTabBtn = web.document.getElementById('reloadTabBtn') as web.HTMLButtonElement;
   final statsSummaryText = web.document.getElementById('statsSummaryText') as web.HTMLElement;
   final statApiRequests = web.document.getElementById('statApiRequests') as web.HTMLElement;
   final statCacheHits = web.document.getElementById('statCacheHits') as web.HTMLElement;
@@ -122,8 +110,7 @@ Future<void> main() async {
 
   Future<void> refreshDailyStats() async {
     try {
-      final res = await _runtimeSendMessage({'action': 'getDailyStats'}.jsify()).toDart;
-      final map = res?.dartify();
+      final map = await ChromeApi.sendRuntimeMessage({'action': 'getDailyStats'});
       if (map is Map && map['ok'] == true) {
         renderDailyStats(map);
       }
@@ -136,6 +123,42 @@ Future<void> main() async {
   var currentHost = '';
   int? activeTabId;
   var config = const BilinguaXConfig();
+
+  bool isDisconnectedTabError(Object err) {
+    final msg = err.toString().toLowerCase();
+    return msg.contains('receiving end does not exist') ||
+        msg.contains('extension context invalidated') ||
+        msg.contains('could not establish connection');
+  }
+
+  void setNeedsReload(bool needed) {
+    final show = needed && currentHost.isNotEmpty && activeTabId != null;
+    if (show) {
+      reloadBanner.removeAttribute('hidden');
+    } else {
+      reloadBanner.setAttribute('hidden', '');
+    }
+  }
+
+  reloadTabBtn.addEventListener(
+    'click',
+    ((web.Event _event) {
+      final tabId = activeTabId;
+      if (tabId == null) return;
+      reloadTabBtn.disabled = true;
+      statusText.textContent = 'Reloading page...';
+      unawaited(() async {
+        try {
+          await ChromeApi.reloadTab(tabId);
+          web.window.close();
+        } catch (err) {
+          reloadTabBtn.disabled = false;
+          statusText.textContent = 'Please reload this page manually.';
+          BilinguaXLogger.warn('popup', 'Failed to reload active tab: $err');
+        }
+      }());
+    }).toJS,
+  );
 
   BilinguaXConfig readFormConfig() {
     return config.copyWith(
@@ -215,17 +238,17 @@ Future<void> main() async {
   }
 
   final osDefault = detectSystemTargetLanguage();
-  final stored = await _storageGet(BilinguaXConfig.storageKeys.jsify()).toDart;
-  final raw = stored?.dartify();
-  final hasSavedTarget =
-      raw is Map && raw['targetLanguage'] is String && (raw['targetLanguage'] as String).trim().isNotEmpty;
-  final loaded = raw is Map
+  final raw = await ChromeApi.syncStorageGet(BilinguaXConfig.storageKeys);
+  final hasSavedTarget = raw != null &&
+      raw['targetLanguage'] is String &&
+      (raw['targetLanguage'] as String).trim().isNotEmpty;
+  final loaded = raw != null
       ? BilinguaXConfig.fromMap(raw, defaultTargetLanguage: osDefault)
       : BilinguaXConfig(targetLanguage: osDefault);
 
   if (!hasSavedTarget) {
     try {
-      await _storageSet({'targetLanguage': loaded.targetLanguage.id}.jsify()).toDart;
+      await ChromeApi.syncStorageSet({'targetLanguage': loaded.targetLanguage.id});
       BilinguaXLogger.info(
         'popup',
         'First run: defaulted target language from OS/browser locale -> ${loaded.targetLanguage.id}',
@@ -250,11 +273,7 @@ Future<void> main() async {
       statusText.textContent = 'Translation disabled on this domain.';
     } else {
       try {
-        final statusRes = await _tabsSendMessage(
-          tab.id,
-          {'action': 'getStatus'}.jsify(),
-        ).toDart;
-        final statusMap = statusRes?.dartify();
+        final statusMap = await ChromeApi.sendTabMessage(tab.id, {'action': 'getStatus'});
         if (statusMap is Map && statusMap['ok'] == true) {
           if (currentHost.isEmpty && statusMap['hostname'] is String) {
             currentHost = BilinguaXConfig.normalizeDomain(statusMap['hostname'] as String);
@@ -263,6 +282,7 @@ Future<void> main() async {
           final alreadyTranslated = statusMap['translated'] == true;
           final excluded = statusMap['excluded'] == true;
           final count = statusMap['count'] is int ? statusMap['count'] as int : 0;
+          setNeedsReload(false);
           setButtonState(alreadyTranslated);
           if (excluded) {
             statusText.textContent = 'Translation disabled on X notifications.';
@@ -277,6 +297,10 @@ Future<void> main() async {
           );
         }
       } catch (err) {
+        if (currentHost.isNotEmpty && isDisconnectedTabError(err)) {
+          setNeedsReload(true);
+          statusText.textContent = 'Reload this page once to connect BilinguaX.';
+        }
         BilinguaXLogger.warn('popup', 'Could not read active tab status: $err');
       }
     }
@@ -285,16 +309,15 @@ Future<void> main() async {
   Future<void> persistAndNotifyConfig(BilinguaXConfig next, {String? message}) async {
     applyConfigToForm(next);
     BilinguaXLogger.enabled = next.enableLogging;
-    await _storageSet(next.toMap().jsify()).toDart;
+    await ChromeApi.syncStorageSet(next.toMap());
 
     String? overrideStatus;
     if (activeTabId != null) {
       try {
-        final res = await _tabsSendMessage(
+        final map = await ChromeApi.sendTabMessage(
           activeTabId,
-          {'action': 'configUpdated', 'config': next.toMap()}.jsify(),
-        ).toDart;
-        final map = res?.dartify();
+          {'action': 'configUpdated', 'config': next.toMap()},
+        );
         if (map is Map && map['ok'] == true) {
           final translated = map['translated'] == true;
           final count = map['count'] is int ? map['count'] as int : 0;
@@ -309,8 +332,12 @@ Future<void> main() async {
           final err = map['error']?.toString();
           overrideStatus = 'Translation failed: ${err ?? 'API error'}';
         }
-      } catch (_) {
+      } catch (err) {
         // Tab may be a restricted chrome:// page or need a refresh.
+        if (currentHost.isNotEmpty && isDisconnectedTabError(err)) {
+          setNeedsReload(true);
+          overrideStatus = 'Saved. Reload this page to apply.';
+        }
       }
     }
 
@@ -419,22 +446,50 @@ Future<void> main() async {
     }).toJS,
   );
 
+  minWordsInput.addEventListener(
+    'change',
+    ((web.Event _event) {
+      final next = readFormConfig();
+      unawaited(
+        persistAndNotifyConfig(
+          next,
+          message: 'Minimum text length: ${next.minWords} words.',
+        ),
+      );
+    }).toJS,
+  );
+
+  skipUiCheck.addEventListener(
+    'change',
+    ((web.Event _event) {
+      final next = readFormConfig();
+      unawaited(
+        persistAndNotifyConfig(
+          next,
+          message: next.skipUiComponents
+              ? 'UI components excluded.'
+              : 'UI component exclusion disabled.',
+        ),
+      );
+    }).toJS,
+  );
+
   Future<void> syncLoggingFlag() async {
     final enabled = loggingCheck.checked;
     BilinguaXLogger.enabled = enabled;
     config = readFormConfig().copyWith(enableLogging: enabled);
-    await _storageSet(config.toMap().jsify()).toDart;
+    await ChromeApi.syncStorageSet(config.toMap());
     try {
-      await _runtimeSendMessage({'action': 'setLogging', 'enableLogging': enabled}.jsify()).toDart;
+      await ChromeApi.sendRuntimeMessage({'action': 'setLogging', 'enableLogging': enabled});
     } catch (_) {
       // Background worker may wake on next message.
     }
     if (activeTabId != null) {
       try {
-        await _tabsSendMessage(
+        await ChromeApi.sendTabMessage(
           activeTabId,
-          {'action': 'setLogging', 'enableLogging': enabled}.jsify(),
-        ).toDart;
+          {'action': 'setLogging', 'enableLogging': enabled},
+        );
       } catch (_) {
         // Ignore restricted browser tabs.
       }
@@ -468,11 +523,7 @@ Future<void> main() async {
       if (isTranslated) {
         statusText.textContent = 'Restoring original text...';
         BilinguaXLogger.info('popup', 'Sending showOrigin to tab $tabId');
-        final res = await _tabsSendMessage(
-          tabId,
-          {'action': 'showOrigin'}.jsify(),
-        ).toDart;
-        final map = res?.dartify();
+        final map = await ChromeApi.sendTabMessage(tabId, {'action': 'showOrigin'});
         final cleared = map is Map && map['cleared'] is int ? map['cleared'] as int : 0;
         setButtonState(false);
         statusText.textContent = cleared > 0
@@ -485,7 +536,7 @@ Future<void> main() async {
       final updated = readFormConfig();
       config = updated;
       BilinguaXLogger.enabled = updated.enableLogging;
-      await _storageSet(updated.toMap().jsify()).toDart;
+      await ChromeApi.syncStorageSet(updated.toMap());
       syncPolicyUi();
 
       if (currentPolicy() == DomainPolicy.blacklisted) {
@@ -495,9 +546,9 @@ Future<void> main() async {
       }
 
       try {
-        await _runtimeSendMessage(
-          {'action': 'setLogging', 'enableLogging': updated.enableLogging}.jsify(),
-        ).toDart;
+        await ChromeApi.sendRuntimeMessage(
+          {'action': 'setLogging', 'enableLogging': updated.enableLogging},
+        );
       } catch (_) {
         // Background worker wakes automatically on translate calls.
       }
@@ -508,18 +559,18 @@ Future<void> main() async {
         'Sending translate to tab $tabId (provider=${updated.provider.id}, target=${updated.targetLanguage.id}, minWords=${updated.minWords})',
       );
 
-      final res = await _tabsSendMessage(
+      final map = await ChromeApi.sendTabMessage(
         tabId,
-        {'action': 'translate', 'config': updated.toMap()}.jsify(),
-      ).toDart;
-      final map = res?.dartify();
+        {'action': 'translate', 'config': updated.toMap()},
+      );
       if (map is Map && map['ok'] == true) {
         final count = map['count'] is int ? map['count'] as int : 0;
         final failed = map['failed'] is int ? map['failed'] as int : 0;
         final skippedTarget = map['skippedTarget'] is int ? map['skippedTarget'] as int : 0;
-        final targetLabel = map['targetLabel'] is String && (map['targetLabel'] as String).isNotEmpty
-            ? map['targetLabel'] as String
-            : updated.targetLanguage.label;
+        final targetLabel =
+            map['targetLabel'] is String && (map['targetLabel'] as String).isNotEmpty
+                ? map['targetLabel'] as String
+                : updated.targetLanguage.label;
         final err = map['error']?.toString();
         setButtonState(count > 0);
         if (count > 0 && failed > 0) {
@@ -552,11 +603,9 @@ Future<void> main() async {
         unawaited(refreshDailyStats());
       }
     } catch (err) {
-      final msg = err.toString().toLowerCase();
-      if (msg.contains('receiving end does not exist') ||
-          msg.contains('extension context invalidated') ||
-          msg.contains('could not establish connection')) {
-        statusText.textContent = 'Refresh this tab once to connect BilinguaX.';
+      if (isDisconnectedTabError(err)) {
+        setNeedsReload(true);
+        statusText.textContent = 'Reload this page once to connect BilinguaX.';
       } else {
         statusText.textContent = 'Reload this page or check console.';
       }
@@ -580,8 +629,7 @@ Future<void> main() async {
     ((web.Event _event) {
       unawaited(() async {
         try {
-          final res = await _runtimeSendMessage({'action': 'resetDailyStats'}.jsify()).toDart;
-          final map = res?.dartify();
+          final map = await ChromeApi.sendRuntimeMessage({'action': 'resetDailyStats'});
           if (map is Map && map['ok'] == true) {
             renderDailyStats(map);
             statusText.textContent = 'Daily stats reset.';

@@ -5,16 +5,60 @@ import '../models/bilinguax_config.dart';
 import 'translator.dart';
 
 /// Google Translate client targeting the selected [TargetLanguage]
-/// (`zh-CN`, `zh-TW`, `ja`, `ko`, `es`, `fr`, `de`, `pt`, `ar`, or `hi`).
+/// (`en`, `zh-CN`, `zh-TW`, `ja`, `ko`, `es`, `fr`, `de`, `pt`, `ar`, or `hi`).
 /// Combines multiple segments with a rare Unicode delimiter to cut API calls,
-/// falling back to individual requests only if a response splits unevenly.
+/// falling back with bounded concurrency only if a response splits unevenly.
 class GoogleTranslator implements TranslatorService {
   static const String _batchDelimiter = '\n\n⸻\n\n';
+  static const int _fallbackConcurrency = 3;
+  static const Duration _timeout = Duration(seconds: 8);
   static final RegExp _splitPattern = RegExp(r'\s*⸻\s*');
   static final RegExp _blankLinePattern = RegExp(r'\n[ \t\u00a0]*\n+');
 
   @override
   TranslateProvider get provider => TranslateProvider.google;
+
+  Future<http.Response> _sendRequest(
+    String text, {
+    required String sourceLang,
+    required TargetLanguage target,
+  }) {
+    if (text.length > 1800) {
+      BilinguaXLogger.info(
+        'google',
+        'POST translate_a/single [$sourceLang->${target.id}] (${text.length} chars): '
+            '"${BilinguaXLogger.snippet(text)}"',
+      );
+      return http
+          .post(
+            Uri.https('translate.googleapis.com', '/translate_a/single', {
+              'client': 'gtx',
+              'sl': sourceLang,
+              'tl': target.id,
+              'dt': 't',
+            }),
+            headers: {
+              'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+            },
+            body: {'q': text},
+          )
+          .timeout(_timeout);
+    }
+
+    final uri = Uri.https('translate.googleapis.com', '/translate_a/single', {
+      'client': 'gtx',
+      'sl': sourceLang,
+      'tl': target.id,
+      'dt': 't',
+      'q': text,
+    });
+    BilinguaXLogger.info(
+      'google',
+      'GET translate_a/single [$sourceLang->${target.id}] (${text.length} chars): '
+          '"${BilinguaXLogger.snippet(text)}"',
+    );
+    return http.get(uri).timeout(_timeout);
+  }
 
   @override
   Future<String> translate(
@@ -26,39 +70,7 @@ class GoogleTranslator implements TranslatorService {
         ? sourceLang
         : detectGoogleSourceLang(text);
     final watch = Stopwatch()..start();
-    final response = text.length > 1800
-        ? await (() {
-            BilinguaXLogger.info(
-              'google',
-              'POST translate_a/single [$sl->${target.id}] (${text.length} chars): "${BilinguaXLogger.snippet(text)}"',
-            );
-            return http
-                .post(
-                  Uri.https('translate.googleapis.com', '/translate_a/single', {
-                    'client': 'gtx',
-                    'sl': sl,
-                    'tl': target.id,
-                    'dt': 't',
-                  }),
-                  headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'},
-                  body: {'q': text},
-                )
-                .timeout(const Duration(seconds: 8));
-          })()
-        : await (() {
-            final uri = Uri.https('translate.googleapis.com', '/translate_a/single', {
-              'client': 'gtx',
-              'sl': sl,
-              'tl': target.id,
-              'dt': 't',
-              'q': text,
-            });
-            BilinguaXLogger.info(
-              'google',
-              'GET translate_a/single [$sl->${target.id}] (${text.length} chars): "${BilinguaXLogger.snippet(text)}"',
-            );
-            return http.get(uri).timeout(const Duration(seconds: 8));
-          })();
+    final response = await _sendRequest(text, sourceLang: sl, target: target);
     watch.stop();
 
     BilinguaXLogger.info(
@@ -88,6 +100,28 @@ class GoogleTranslator implements TranslatorService {
     }
     BilinguaXLogger.info('google', 'Result: "${BilinguaXLogger.snippet(result)}"');
     return result;
+  }
+
+  Future<List<String>> _translateIndividually(
+    List<String> texts, {
+    required TargetLanguage target,
+    required String sourceLang,
+  }) async {
+    final resolved = List<String>.filled(texts.length, '');
+    for (var start = 0; start < texts.length; start += _fallbackConcurrency) {
+      final end = (start + _fallbackConcurrency).clamp(0, texts.length);
+      final futures = <Future<void>>[];
+      for (var i = start; i < end; i++) {
+        final index = i;
+        futures.add(
+          translate(texts[index], target: target, sourceLang: sourceLang).then((val) {
+            resolved[index] = val;
+          }),
+        );
+      }
+      await Future.wait(futures);
+    }
+    return resolved;
   }
 
   Future<List<String>> _translateSingleScriptBatch(
@@ -124,8 +158,6 @@ class GoogleTranslator implements TranslatorService {
       );
       resolved = parts;
     } else {
-      // If delimiter markers were altered but every input is a single paragraph,
-      // reuse preserved blank-line breaks from this same response before falling back.
       final inputsAreSingleParagraph = texts.every((t) => !_blankLinePattern.hasMatch(t));
       final paraParts = inputsAreSingleParagraph
           ? translatedJoined
@@ -147,13 +179,9 @@ class GoogleTranslator implements TranslatorService {
       } else {
         BilinguaXLogger.warn(
           'google',
-          'BATCH delimiter mismatch (got ${parts.length} parts for ${texts.length} inputs); falling back individually',
+          'BATCH delimiter mismatch (got ${parts.length} parts for ${texts.length} inputs); falling back with bounded concurrency',
         );
-        resolved = <String>[];
-        for (final item in texts) {
-          resolved.add(await translate(item, target: target));
-        }
-        return resolved;
+        return _translateIndividually(texts, target: target, sourceLang: sourceLang);
       }
     }
 
@@ -208,4 +236,3 @@ class GoogleTranslator implements TranslatorService {
     return results;
   }
 }
-

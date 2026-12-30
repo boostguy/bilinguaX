@@ -5,7 +5,7 @@ import '../models/bilinguax_config.dart';
 import 'translator.dart';
 
 /// Bing / Microsoft Translator client targeting the selected [TargetLanguage]
-/// (`zh-Hans`, `zh-Hant`, `ja`, `ko`, `es`, `fr`, `de`, `pt`, `ar`, or `hi`).
+/// (`en`, `zh-Hans`, `zh-Hant`, `ja`, `ko`, `es`, `fr`, `de`, `pt`, `ar`, or `hi`).
 /// Uses Edge's token-free `translatetext` endpoint to translate multiple texts per request.
 class BingTranslator implements TranslatorService {
   @override

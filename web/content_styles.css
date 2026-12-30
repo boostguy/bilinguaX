@@ -1,48 +1,24 @@
-.bilinguax-translation {
+.bilinguax-translation:not(.bilinguax-interleaved) {
   display: block;
-  margin-top: 0.35em;
-  margin-bottom: 0.5em;
-  padding-top: 0.25em;
+  margin-top: 0.3em;
+  margin-bottom: 0.4em;
+  padding-top: 0.24em;
   color: inherit;
-  font-family: "PingFang SC", "Noto Sans CJK SC", "Noto Sans TC", "Microsoft YaHei", "Microsoft JhengHei", system-ui, sans-serif;
-  line-height: 1.6;
+  font-family: inherit;
+  line-height: 1.55;
   font-weight: 400;
   border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  overflow-anchor: none;
 }
 
-.bilinguax-translation:lang(zh-Hant) {
-  font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
-}
-
-.bilinguax-translation:lang(ja) {
-  font-family: "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Noto Sans CJK JP", "Yu Gothic", "Meiryo", sans-serif;
-}
-
-.bilinguax-translation:lang(ko) {
-  font-family: "Apple SD Gothic Neo", "Noto Sans CJK KR", "Malgun Gothic", sans-serif;
-}
-
-.bilinguax-translation:lang(es),
-.bilinguax-translation:lang(fr),
-.bilinguax-translation:lang(de),
-.bilinguax-translation:lang(pt) {
-  font-family: inherit;
-}
-
-.bilinguax-translation:lang(ar),
-.bilinguax-para-zh:lang(ar) {
+.bilinguax-translation:not(.bilinguax-interleaved)[lang="ar"],
+.bilinguax-para-zh[lang="ar"] {
   direction: rtl;
   text-align: right;
-  font-family: "Noto Naskh Arabic", "Noto Sans Arabic", "Geeza Pro", "Segoe UI", Tahoma, sans-serif;
 }
 
-.bilinguax-translation.bilinguax-subtitle:lang(ar) {
+.bilinguax-translation.bilinguax-subtitle[lang="ar"] {
   text-align: center;
-}
-
-.bilinguax-translation:lang(hi),
-.bilinguax-para-zh:lang(hi) {
-  font-family: "Noto Sans Devanagari", "Kohinoor Devanagari", "Nirmala UI", "Mangal", sans-serif;
 }
 
 .bilinguax-translation.bilinguax-subtitle {
@@ -107,36 +83,68 @@ video::cue(.bilinguax-zh) {
   white-space: pre-wrap;
 }
 
+/* Preserve the original source node's exact font-family, line-height, and weight
+   for interleaved containers and original paragraphs. */
 .bilinguax-translation.bilinguax-interleaved {
+  display: block;
   margin-top: 0;
   margin-bottom: 0;
   padding-top: 0;
   border-top: none;
   color: inherit;
   white-space: normal;
+  overflow-anchor: none;
 }
 
 .bilinguax-orig-para {
   margin: 0;
   color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
   white-space: pre-wrap;
+}
+
+/* Visually hide original multi-paragraph source without collapsing its layout
+   box (`display: none`), so site ResizeObservers / text-overflow checks (e.g.
+   X's line-clamped "Show more" measurement) keep reporting real overflow. */
+.bilinguax-hidden-orig {
+  position: absolute !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+  user-select: none !important;
+  margin: 0 !important;
+  z-index: -1 !important;
 }
 
 .bilinguax-para-zh {
-  margin: 0.28em 0 1em 0;
+  margin: 0.22em 0 0.72em 0;
+  padding-left: 0.55em;
+  border-left: 2px solid color-mix(in srgb, currentColor 20%, transparent);
   color: inherit;
   font-family: inherit;
-  line-height: 1.55;
+  line-height: 1.5;
   font-weight: 400;
   white-space: pre-wrap;
+  overflow-anchor: none;
+}
+
+.bilinguax-para-zh[lang="ar"] {
+  padding-left: 0;
+  padding-right: 0.55em;
+  border-left: none;
+  border-right: 2px solid color-mix(in srgb, currentColor 20%, transparent);
 }
 
 .bilinguax-para-zh:last-child {
-  margin-bottom: 0.2em;
+  margin-bottom: 0.18em;
 }
 
 .bilinguax-translation.bilinguax-list-item {
   margin-top: 0.28em;
   margin-bottom: 0.15em;
 }
-

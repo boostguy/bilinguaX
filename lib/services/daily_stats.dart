@@ -7,19 +7,23 @@ typedef SaveStatsCallback = Future<void> Function(Map<String, Object?> data);
 /// Daily usage tracker for outbound translation API requests and cache hits.
 ///
 /// Safe for MV3 service workers (zero DOM dependencies). Resets automatically
-/// when the local calendar date (`YYYY-MM-DD`) rolls over and persists via
-/// optional debounced callbacks (e.g. `chrome.storage.local`).
+/// when the local stats day rolls over at [rolloverHour]:00 (default 4:00 AM)
+/// and persists via optional debounced callbacks (e.g. `chrome.storage.local`).
 class DailyStats {
+  static const int defaultRolloverHour = 4;
+
   DailyStats({
     this.saveDebounce = const Duration(milliseconds: 400),
+    this.rolloverHour = defaultRolloverHour,
     this.load,
     this.save,
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now {
-    _date = formatDate(_clock());
+    _date = formatStatsDate(_clock(), rolloverHour: rolloverHour);
   }
 
   final Duration saveDebounce;
+  final int rolloverHour;
   final LoadStatsCallback? load;
   final SaveStatsCallback? save;
   final DateTime Function() _clock;
@@ -47,6 +51,18 @@ class DailyStats {
     return '$y-$m-$d';
   }
 
+  /// Returns the local stats day (`YYYY-MM-DD`) using [rolloverHour]:00 as the
+  /// daily cutoff (times before [rolloverHour]:00 belong to the previous day).
+  static String formatStatsDate(
+    DateTime dt, {
+    int rolloverHour = defaultRolloverHour,
+  }) {
+    final shifted = dt.hour < rolloverHour
+        ? DateTime(dt.year, dt.month, dt.day - 1)
+        : DateTime(dt.year, dt.month, dt.day);
+    return formatDate(shifted);
+  }
+
   static int _readInt(Map<Object?, Object?> map, String key) {
     final val = map[key];
     if (val is int) return val < 0 ? 0 : val;
@@ -55,7 +71,7 @@ class DailyStats {
   }
 
   void _rolloverIfNeeded() {
-    final today = formatDate(_clock());
+    final today = formatStatsDate(_clock(), rolloverHour: rolloverHour);
     if (_date == today) return;
     _date = today;
     _apiRequests = 0;
@@ -199,7 +215,7 @@ class DailyStats {
 
   Future<void> resetToday() async {
     await ensureLoaded();
-    _date = formatDate(_clock());
+    _date = formatStatsDate(_clock(), rolloverHour: rolloverHour);
     _apiRequests = 0;
     _cacheHits = 0;
     _shortCacheHits = 0;
