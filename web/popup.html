@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>BilinguaX</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="popup">
+      <header class="popup-header">
+        <h1>BilinguaX</h1>
+        <span id="policyBadge" class="badge badge-manual">Manual</span>
+      </header>
+
+      <section id="siteCard" class="site-card">
+        <div class="site-row">
+          <span class="site-label">Current site</span>
+          <span id="siteHost" class="site-host mono">—</span>
+        </div>
+        <div class="site-actions">
+          <button id="whitelistBtn" type="button" class="chip-btn">Whitelist</button>
+          <button id="blacklistBtn" type="button" class="chip-btn">Blacklist</button>
+        </div>
+      </section>
+
+      <div id="reloadBanner" class="reload-banner" hidden>
+        <span class="reload-banner-text">Reload this page to connect BilinguaX.</span>
+        <button id="reloadTabBtn" type="button" class="reload-btn">Reload</button>
+      </div>
+
+      <section class="field">
+        <label for="providerSelect">Translate API</label>
+        <select id="providerSelect">
+          <option value="google">Google Translate</option>
+          <option value="bing">Bing Translator</option>
+          <option value="mymemory">MyMemory (Free)</option>
+        </select>
+      </section>
+
+      <section class="field">
+        <label for="targetLangSelect">Target language</label>
+        <select id="targetLangSelect">
+          <option value="en">English</option>
+          <option value="zh-CN">Simplified Chinese (简体中文)</option>
+          <option value="zh-TW">Traditional Chinese (繁體中文)</option>
+          <option value="ja">Japanese (日本語)</option>
+          <option value="ko">Korean (한국어)</option>
+          <option value="es">Spanish (Español)</option>
+          <option value="fr">French (Français)</option>
+          <option value="de">German (Deutsch)</option>
+          <option value="pt">Portuguese (Português)</option>
+          <option value="ar">Arabic (العربية)</option>
+          <option value="hi">Hindi (हिन्दी)</option>
+        </select>
+      </section>
+
+      <section class="field">
+        <div class="row">
+          <label for="minWordsInput">Skip short text under</label>
+          <span id="minWordsValue" class="mono">5 words</span>
+        </div>
+        <input id="minWordsInput" type="range" min="1" max="15" value="5" />
+      </section>
+
+      <section class="checks">
+        <label><input id="skipUiCheck" type="checkbox" checked /> Exclude UI components</label>
+        <label class="divider-check"><input id="loggingCheck" type="checkbox" /> Enable diagnostic logging</label>
+      </section>
+
+      <details class="rules-panel">
+        <summary>Domain lists</summary>
+        <div class="rules-body">
+          <label class="field">
+            <span>Whitelist (auto-translate)</span>
+            <textarea id="whitelistInput" rows="3" placeholder="x.com&#10;youtube.com"></textarea>
+          </label>
+          <label class="field">
+            <span>Blacklist (never translate)</span>
+            <textarea id="blacklistInput" rows="3" placeholder="mail.google.com&#10;mail.proton.me"></textarea>
+          </label>
+          <button id="saveRulesBtn" type="button" class="secondary save-rules-btn">Save domain lists</button>
+        </div>
+      </details>
+
+      <details class="rules-panel stats-panel">
+        <summary class="stats-summary">
+          <span>Today's stats</span>
+          <span id="statsSummaryText" class="mono stats-summary-meta">0 API · 0% hit</span>
+        </summary>
+        <div class="stats-body">
+          <div class="stats-grid">
+            <div class="stat-cell">
+              <span id="statApiRequests" class="stat-num mono">0</span>
+              <span class="stat-lbl">API calls</span>
+            </div>
+            <div class="stat-cell">
+              <span id="statCacheHits" class="stat-num mono">0</span>
+              <span class="stat-lbl">Cache hits</span>
+            </div>
+            <div class="stat-cell">
+              <span id="statHitRate" class="stat-num mono">0%</span>
+              <span class="stat-lbl">Hit rate</span>
+            </div>
+          </div>
+          <div class="stats-rows">
+            <div class="stats-row">
+              <span>Short / Long hits</span>
+              <span id="statHitBreakdown" class="mono">0 / 0</span>
+            </div>
+            <div class="stats-row">
+              <span>Chars sent</span>
+              <span id="statCharsSent" class="mono">0</span>
+            </div>
+            <div class="stats-row">
+              <span>Google / Bing / MM</span>
+              <span id="statProviders" class="mono">0 / 0 / 0</span>
+            </div>
+            <div class="stats-row">
+              <span>Cache stored</span>
+              <span id="statCacheStored" class="mono">0 / 0</span>
+            </div>
+            <div class="stats-row">
+              <span>Errors</span>
+              <span id="statErrors" class="mono">0</span>
+            </div>
+          </div>
+          <button id="resetStatsBtn" type="button" class="secondary stats-reset-btn">Reset today</button>
+        </div>
+      </details>
+
+      <button id="actionButton" class="primary">Translate</button>
+      <p id="statusText" class="status"></p>
+      <p class="reload-tip">Tip: Reload the page if translation doesn't appear after installing or updating BilinguaX.</p>
+    </main>
+    <script src="popup.dart.js"></script>
+  </body>
+</html>

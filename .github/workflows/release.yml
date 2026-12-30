@@ -1,0 +1,120 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (optional, defaults to v<manifest version>)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Dart SDK
+        uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+
+      - name: Install dependencies
+        run: dart pub get
+
+      - name: Analyze Dart code
+        run: dart analyze
+
+      - name: Run unit tests
+        run: dart run test/unit_test.dart
+
+      - name: Determine release version & tag
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          MANIFEST_VER="$(sed -n 's/.*"version":[[:space:]]*"\([^"]*\)".*/\1/p' web/manifest.json | head -n 1)"
+          if [[ -z "$MANIFEST_VER" ]]; then
+            echo "Error: Could not read version from web/manifest.json" >&2
+            exit 1
+          fi
+
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            TAG="$REF_NAME"
+          elif [[ -n "$INPUT_TAG" ]]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="v${MANIFEST_VER}"
+          fi
+
+          VERSION="${TAG#v}"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Error: Release tag '$TAG' must match vX.Y.Z" >&2
+            exit 1
+          fi
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "zip_name=bilinguaX-${TAG}.zip" >> "$GITHUB_OUTPUT"
+
+      - name: Build & package extension zip
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+          ZIP_NAME: ${{ steps.meta.outputs.zip_name }}
+        run: |
+          set -euo pipefail
+          rm -rf dist build && mkdir -p dist/icons build
+
+          dart compile js -O2 --no-source-maps -o dist/background.dart.js web/background.dart
+          dart compile js -O2 --no-source-maps -o dist/content_script.dart.js web/content_script.dart
+          dart compile js -O2 --no-source-maps -o dist/popup.dart.js web/popup.dart
+          rm -f dist/*.deps dist/*.map dist/*.info.json
+
+          sed "s/\"version\":[[:space:]]*\"[^\"]*\"/\"version\": \"${RELEASE_VERSION}\"/" web/manifest.json > dist/manifest.json
+          cp web/popup.html web/popup.css web/content_styles.css dist/
+          for s in 16 48 128; do
+            cp "web/icons/icon${s}.png" "dist/icons/icon${s}.png"
+          done
+
+          (cd dist && zip -qr "../build/${ZIP_NAME}" . -x "*.DS_Store" -x "__MACOSX/*" -x "*.deps" -x "*.map" -x "*.info.json")
+
+          if unzip -Z1 "build/${ZIP_NAME}" | grep -Eq '\.(deps|map|info\.json)$'; then
+            echo "Error: Debug/private metadata file found inside ${ZIP_NAME}" >&2
+            exit 1
+          fi
+
+          ls -lh "build/${ZIP_NAME}"
+          unzip -l "build/${ZIP_NAME}"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.meta.outputs.zip_name }}
+          path: build/${{ steps.meta.outputs.zip_name }}
+          retention-days: 30
+
+      - name: Publish zip to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          ZIP_PATH: build/${{ steps.meta.outputs.zip_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ZIP_PATH" --clobber
+          else
+            gh release create "$TAG" "$ZIP_PATH" \
+              --title "BilinguaX ${TAG}" \
+              --generate-notes
+          fi

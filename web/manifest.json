@@ -1,0 +1,52 @@
+{
+  "manifest_version": 3,
+  "name": "BilinguaX",
+  "version": "1.2.49",
+  "description": "Bilingual reader for X posts, YouTube captions, and articles across 10 languages with Google, Bing, and MyMemory (free).",
+  "permissions": [
+    "storage",
+    "activeTab"
+  ],
+  "host_permissions": [
+    "https://translate.googleapis.com/*",
+    "https://edge.microsoft.com/*",
+    "https://api.mymemory.translated.net/*"
+  ],
+  "background": {
+    "service_worker": "background.dart.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "BilinguaX Settings",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*/*",
+        "http://*/*"
+      ],
+      "exclude_matches": [
+        "https://mail.proton.me/*",
+        "https://mail.google.com/*"
+      ],
+      "js": [
+        "content_script.dart.js"
+      ],
+      "css": [
+        "content_styles.css"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

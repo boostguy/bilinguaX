@@ -1,0 +1,20 @@
+# Dart & Chrome Extension artifacts
+.dart_tool/
+pubspec.lock
+dist/
+build/
+keys/*.pem
+*.crx
+*.zip
+*.deps
+*.map
+*.info.json
+
+# OS & tooling
+.DS_Store
+*.log
+.playwright-cli/
+node_modules/
+coverage/
+.env*
+!.env.example
