@@ -23,9 +23,12 @@
 
 ## Screenshots
 
-| Video Captions | X Post | Popup |
-| :---: | :---: | :---: |
-| ![Video captions](docs/demo-youtube.png) | ![X post](docs/demo-x-post.png) | ![Popup](docs/demo-popup.png) |
+- Video Captions
+![Video captions](docs/demo-youtube.png)
+- X Post
+![X post](docs/demo-x-post.png)
+- Popup
+![Popup](docs/demo-popup.png)
 
 ## Quickstart
 
